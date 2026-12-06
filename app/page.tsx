@@ -2,10 +2,17 @@
 /**
  * app/page.tsx — dashboard BOS vs STAFF (agen builder B1).
  *
- * - BOS: TOTAL UANG DI TOKO (AnimatedNumber) + kas utama / dana kembalian /
- *   kas kecil + penjualan tunai/transfer/QRIS + pengeluaran + total ke bos +
- *   jumlah transaksi + Aksi Cepat (7 route) + Aktivitas Terbaru (saldo
- *   sebelum/sesudah) + rincian per staff + badge DEMO + "Keluar Mode Bos".
+ * - BOS (MONITORING-ONLY, rombak 6 Des 2026): HANYA memantau, read-only.
+ *   Layout atas ke bawah: ringkasan uang (TOTAL UANG DI TOKO + kas utama /
+ *   dana kembalian / kas kecil + penjualan tunai/transfer/QRIS + pengeluaran
+ *   + total ke bos + jumlah transaksi) → antrian verifikasi (nota
+ *   'belum_diverifikasi': thumbnail foto asli + ringkasan digital + total +
+ *   nama staff + tombol Terima / Minta Perbaiki, logika sama dengan
+ *   app/nota/[id]/page.tsx) → performa per staff → aktivitas terbaru →
+ *   laporan (tautan ke /laporan, /kas, /aktivitas). TIDAK ADA tombol
+ *   operasional di dashboard bos (tanpa Scan / Catat Penjualan / Ambil
+ *   Uang / tambah-edit); operasional hanya lewat halaman staff. Yang
+ *   tetap boleh bos: Terima / Minta Perbaiki, ganti PIN, pengaturan.
  * - STAFF: HANYA data sendiri (filter by createdBy / receipt.staffId =
  *   user saat ini). TIDAK ADA total uang toko, saldo kas, atau total ke bos.
  * - Shortcut PIN Mode Bos tersembunyi: Nav mengirim event
@@ -23,18 +30,19 @@ import {
   Activity,
   ArrowLeftRight,
   Banknote,
-  BarChart3,
+  Camera,
+  Check,
   Coins,
   FileText,
   HandCoins,
   Landmark,
   LogOut,
+  MessageSquareWarning,
   MinusCircle,
   PiggyBank,
   PlusCircle,
   QrCode,
   Receipt,
-  ReceiptText,
   ScanLine,
   ShoppingCart,
   Users,
@@ -42,10 +50,10 @@ import {
 } from 'lucide-react';
 import { db, logAudit } from '@/lib/db';
 import { computeBalances, type Balances } from '@/lib/ledger';
-import { seedDemo } from '@/lib/seed';
+import { isTripleTap, recordTap } from '@/lib/tripleTap';
 import { getCurrentUser, setRole } from '@/lib/auth';
 import { formatIDR, formatTanggalWIB, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
-import { AnimatedNumber, Badge, Btn, GlassCard, Skeleton, Toast, useToast } from '@/components/ui';
+import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, Toast, useToast } from '@/components/ui';
 import { DemoBadge } from '@/components/DemoBadge';
 import { PinPad } from '@/components/PinPad';
 import type { CashTransaction, Receipt as ReceiptRecord, Role, User } from '@/lib/types';
@@ -358,16 +366,6 @@ function ActivityList({ rows, showBalance }: { rows: ActivityRow[]; showBalance:
   );
 }
 
-const BOS_ACTIONS: { href: string; label: string; icon: typeof ScanLine; primary?: boolean }[] = [
-  { href: '/scan', label: 'Scan Nota', icon: ScanLine, primary: true },
-  { href: '/penjualan', label: 'Tambah Nota Manual', icon: ReceiptText },
-  { href: '/penjualan', label: 'Catat Penjualan', icon: ShoppingCart },
-  { href: '/ambil', label: 'Ambil Uang Kas', icon: Banknote },
-  { href: '/kembalian', label: 'Tambah Dana Kembalian', icon: Coins },
-  { href: '/bos', label: 'Berikan Uang ke Bos', icon: HandCoins },
-  { href: '/laporan', label: 'Lihat Laporan', icon: BarChart3 },
-];
-
 export default function DashboardPage() {
   const { toasts, push } = useToast();
   const pushRef = useRef(push);
@@ -383,6 +381,12 @@ export default function DashboardPage() {
   const [error, setError] = useState('');
   const [pinOpen, setPinOpen] = useState(false);
   const titleTapsRef = useRef<number[]>([]);
+  // Antrian verifikasi (BOS): thumbnail foto asli per nota menunggu.
+  const [pendingImages, setPendingImages] = useState<Record<string, string>>({});
+  // Target modal "Minta Perbaiki" + catatan + status verifikasi berjalan.
+  const [fixTarget, setFixTarget] = useState<ReceiptRecord | null>(null);
+  const [fixNote, setFixNote] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
   const role: Role = user?.role ?? 'STAFF';
 
@@ -390,23 +394,35 @@ export default function DashboardPage() {
     setUser(getCurrentUser());
     (async () => {
       try {
-        const count = await db.cashTransactions.count();
-        let demo = false;
-        if (count === 0) {
-          await seedDemo();
-          demo = true;
-        }
+        // Mode real adalah default: TIDAK ada seed otomatis di sini.
+        // Demo hanya via opt-in Pengaturan → Mode Demo.
         const [allTxs, allReceipts, allUsers] = await Promise.all([
           db.cashTransactions.toArray(),
           db.receipts.toArray(),
           db.users.toArray(),
         ]);
-        if (!demo) demo = allTxs.some((t) => t.isDemo) || allReceipts.some((r) => r.isDemo);
+        // FIX-DEMO: JANGAN set demo=true hanya karena count===0 — seed bisa
+        // gagal diam-diam (dulu begitu) dan banner "Data demo aktif" jadi
+        // bohong sementara semua angka Rp 0. Demo = data demo benar ada.
+        const demo = allTxs.some((t) => t.isDemo) || allReceipts.some((r) => r.isDemo);
         setTxs(allTxs);
         setReceipts(allReceipts);
         setUsers(allUsers);
         setBalances(computeBalances(allTxs));
         setIsDemo(demo);
+        // Thumbnail foto asli HANYA untuk nota yang menunggu verifikasi —
+        // satu lookup kecil by id (bulkGet), bukan fetch semua gambar.
+        const pendingImageIds = allReceipts
+          .filter((r) => r.verificationStatus === 'belum_diverifikasi' && r.imageId)
+          .map((r) => r.imageId as string);
+        if (pendingImageIds.length > 0) {
+          const imgs = await db.receiptImages.bulkGet(pendingImageIds);
+          const map: Record<string, string> = {};
+          for (const im of imgs) {
+            if (im) map[im.receiptId] = im.dataUrl;
+          }
+          setPendingImages(map);
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : 'Gagal memuat data kas.');
       } finally {
@@ -459,6 +475,81 @@ export default function DashboardPage() {
       total: rows.reduce((s, r) => s + r.total, 0),
     };
   }, [dayInfo, receipts, users]);
+
+  /** Antrian verifikasi (BOS): nota dengan verificationStatus 'belum_diverifikasi'. */
+  const pendingReceipts = useMemo(
+    () =>
+      receipts
+        .filter((r) => r.verificationStatus === 'belum_diverifikasi')
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)),
+    [receipts],
+  );
+
+  /**
+   * Verifikasi dari antrian dashboard — logika SAMA dengan handleVerify di
+   * app/nota/[id]/page.tsx (update verificationStatus + verifiedBy/At +
+   * audit 'receipt.verify'; TIDAK menyentuh ledger).
+   */
+  const handleVerifyQueue = useCallback(
+    async (accept: boolean, receipt: ReceiptRecord) => {
+      if (role !== 'BOS' || verifying) return;
+      if (!accept && !fixNote.trim()) {
+        pushRef.current('Tulis alasan / catatan perbaikan dulu.', 'error');
+        return;
+      }
+      setVerifying(true);
+      try {
+        const now = new Date().toISOString();
+        const before = JSON.stringify({ verificationStatus: receipt.verificationStatus });
+        const after = JSON.stringify({
+          verificationStatus: accept ? 'diterima' : 'perlu_perbaikan',
+          verifiedBy: user?.nama ?? '',
+          verifiedAt: now,
+        });
+        await db.receipts.update(receipt.id, {
+          verificationStatus: accept ? 'diterima' : 'perlu_perbaikan',
+          verifiedBy: user?.nama ?? '',
+          verifiedAt: now,
+          verificationNote: accept ? receipt.verificationNote : fixNote.trim(),
+          updatedAt: now,
+        });
+        await logAudit('receipt.verify', 'receipt', user?.id ?? '', {
+          entitasId: receipt.id,
+          detail: accept
+            ? `Bos menerima nota ${receipt.nomor}`
+            : `Bos meminta perbaikan nota ${receipt.nomor}: ${fixNote.trim()}`,
+          before,
+          after,
+          isDemo: receipt.isDemo,
+        });
+        setReceipts((prev) =>
+          prev.map((r) =>
+            r.id === receipt.id
+              ? {
+                  ...r,
+                  verificationStatus: accept ? 'diterima' : 'perlu_perbaikan',
+                  verifiedBy: user?.nama ?? '',
+                  verifiedAt: now,
+                  verificationNote: accept ? r.verificationNote : fixNote.trim(),
+                  updatedAt: now,
+                }
+              : r,
+          ),
+        );
+        setFixTarget(null);
+        setFixNote('');
+        pushRef.current(
+          accept ? 'Nota diterima.' : 'Nota dikembalikan untuk diperbaiki.',
+          'success',
+        );
+      } catch {
+        pushRef.current('Gagal menyimpan verifikasi.', 'error');
+      } finally {
+        setVerifying(false);
+      }
+    },
+    [role, verifying, fixNote, user],
+  );
 
   /** Data staff: HANYA milik user saat ini (staffId / createdBy == user.id). */
   const myId = user?.id ?? '';
@@ -529,9 +620,9 @@ export default function DashboardPage() {
   // Pengganti logo di HP: bottom nav tidak punya logo, jadi judul bisa diketuk 3x.
   const handleTitleTap = () => {
     if (role !== 'STAFF') return;
-    const now = Date.now();
-    titleTapsRef.current = [...titleTapsRef.current.filter((t) => now - t < 1500), now];
-    if (titleTapsRef.current.length >= 3) {
+    // Jendela 2500 ms (lib/tripleTap): ketukan tempo normal tetap terhitung.
+    titleTapsRef.current = recordTap(titleTapsRef.current, Date.now());
+    if (isTripleTap(titleTapsRef.current)) {
       titleTapsRef.current = [];
       openPinPad();
     }
@@ -699,27 +790,109 @@ export default function DashboardPage() {
           </p>
 
           <section>
-            <h2 className="section-title">Aksi Cepat</h2>
             <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))',
-                gap: 10,
-                marginTop: 10,
-              }}
+              className="row"
+              style={{ justifyContent: 'space-between', alignItems: 'baseline' }}
             >
-              {BOS_ACTIONS.map((a) => {
-                const Icon = a.icon;
-                return (
-                  <Link
-                    key={a.href}
-                    href={a.href}
-                    className={`btn ${a.primary ? 'btn-primary' : 'btn-ghost'}`}
-                  >
-                    <Icon size={18} /> {a.label}
-                  </Link>
-                );
-              })}
+              <h2 className="section-title">
+                <Camera size={17} style={{ verticalAlign: '-3px', marginRight: 6 }} />
+                Antrian Verifikasi — Menunggu ({pendingReceipts.length})
+              </h2>
+              <Link href="/nota" className="muted" style={{ fontSize: 13 }}>
+                Lihat Semua Nota
+              </Link>
+            </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Nota yang belum diverifikasi — periksa foto asli vs nota digital, lalu Terima
+              atau Minta Perbaiki. Verifikasi tidak mengubah kas.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
+              {pendingReceipts.length === 0 ? (
+                <p className="muted">Tidak ada nota menunggu verifikasi.</p>
+              ) : (
+                pendingReceipts.map((r) => {
+                  const thumb = pendingImages[r.id];
+                  return (
+                    <GlassCard key={r.id} className="stat-card">
+                      <div
+                        className="row"
+                        style={{ justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}
+                      >
+                        <div
+                          style={{ display: 'flex', gap: 12, alignItems: 'flex-start', minWidth: 0, flex: 1 }}
+                        >
+                          {thumb ? (
+                            <Link href={`/nota/${r.id}`} style={{ flex: 'none' }}>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={thumb}
+                                alt={`Foto asli nota ${r.nomor}`}
+                                style={{
+                                  width: 64,
+                                  height: 64,
+                                  objectFit: 'cover',
+                                  borderRadius: 10,
+                                  border: '1px solid var(--border)',
+                                }}
+                              />
+                            </Link>
+                          ) : (
+                            <span
+                              style={{
+                                width: 64,
+                                height: 64,
+                                flex: 'none',
+                                display: 'grid',
+                                placeItems: 'center',
+                                borderRadius: 10,
+                                background: 'var(--panel-strong)',
+                                border: '1px solid var(--border)',
+                                color: 'var(--accent)',
+                              }}
+                            >
+                              <Camera size={22} />
+                            </span>
+                          )}
+                          <div style={{ minWidth: 0 }}>
+                            <div style={{ fontWeight: 800, fontSize: 14.5 }}>Nota {r.nomor}</div>
+                            <div className="muted" style={{ fontSize: 12.5 }}>
+                              {r.staffNama ?? '—'} · {formatTanggalWaktuWIB(r.createdAt)} WIB
+                              {r.pelanggan ? ` · ${r.pelanggan}` : ''}
+                            </div>
+                            <div style={{ fontWeight: 800, fontSize: 16, marginTop: 4 }}>
+                              {formatIDR(r.total)}
+                            </div>
+                            <Badge tone="warning">Belum diverifikasi</Badge>
+                          </div>
+                        </div>
+                        <div
+                          style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 'none' }}
+                        >
+                          <Btn
+                            variant="primary"
+                            loading={verifying}
+                            onClick={() => void handleVerifyQueue(true, r)}
+                          >
+                            <Check size={16} /> Terima
+                          </Btn>
+                          <Btn
+                            variant="outline"
+                            onClick={() => {
+                              setFixNote('');
+                              setFixTarget(r);
+                            }}
+                          >
+                            <MessageSquareWarning size={16} /> Minta Perbaiki
+                          </Btn>
+                          <Link href={`/nota/${r.id}`} className="btn btn-ghost">
+                            Lihat Detail
+                          </Link>
+                        </div>
+                      </div>
+                    </GlassCard>
+                  );
+                })
+              )}
             </div>
           </section>
 
@@ -793,6 +966,28 @@ export default function DashboardPage() {
             </div>
             <div style={{ marginTop: 10 }}>
               <ActivityList rows={activityRows.slice(0, 8)} showBalance />
+            </div>
+          </section>
+
+          <section>
+            <h2 className="section-title">
+              <FileText size={17} style={{ verticalAlign: '-3px', marginRight: 6 }} />
+              Laporan
+            </h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Pantau saja — laporan &amp; rekonsiliasi dihitung dari data yang sama, tanpa
+              mengubah kas.
+            </p>
+            <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
+              <Link href="/laporan" className="btn btn-ghost">
+                <FileText size={18} /> Laporan &amp; Rekonsiliasi
+              </Link>
+              <Link href="/kas" className="btn btn-ghost">
+                <Wallet size={18} /> Kas Toko &amp; Riwayat Mutasi
+              </Link>
+              <Link href="/aktivitas" className="btn btn-ghost">
+                <Activity size={18} /> Audit Log
+              </Link>
             </div>
           </section>
 
@@ -949,6 +1144,42 @@ export default function DashboardPage() {
           )}
         </>
       )}
+
+      <Modal
+        open={fixTarget !== null}
+        onClose={() => setFixTarget(null)}
+        title={fixTarget ? `Minta Perbaiki Nota ${fixTarget.nomor}` : 'Minta Perbaiki Nota'}
+      >
+        <div className="stack">
+          <p className="muted" style={{ fontSize: 14 }}>
+            Tulis alasan / catatan perbaikan untuk staff. Nota akan berstatus{' '}
+            <strong>Perlu Perbaikan</strong>. Ledger tidak berubah.
+          </p>
+          <label className="field">
+            <span className="field-label">Alasan / catatan *</span>
+            <textarea
+              className="input"
+              rows={4}
+              value={fixNote}
+              onChange={(e) => setFixNote(e.target.value)}
+              placeholder="Contoh: harga baris 1 salah, tolong cek ulang foto asli…"
+            />
+          </label>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <Btn variant="ghost" onClick={() => setFixTarget(null)}>
+              Batal
+            </Btn>
+            <Btn
+              variant="primary"
+              loading={verifying}
+              disabled={!fixNote.trim()}
+              onClick={() => fixTarget && void handleVerifyQueue(false, fixTarget)}
+            >
+              Kirim Perbaikan
+            </Btn>
+          </div>
+        </div>
+      </Modal>
 
       <PinPad open={pinOpen} onClose={() => setPinOpen(false)} onSuccess={handlePinSuccess} />
       <Toast toasts={toasts} />

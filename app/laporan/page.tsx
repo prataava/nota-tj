@@ -8,7 +8,9 @@
  * Termasuk checklist verifikasi angka demo 6 Des 2026 (skenario Rp960.000).
  */
 import { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
+  ArrowLeft,
   Banknote,
   BarChart3,
   CheckCircle2,
@@ -183,7 +185,10 @@ export default function LaporanPage() {
           <p className="page-sub">Laporan harian &amp; rekonsiliasi — khusus Bos.</p>
         </header>
         <GlassCard className="hero-card">
-          <p className="row"><ShieldAlert size={20} /> Halaman ini hanya untuk Bos. Staff tidak dapat melihat laporan kas toko.</p>
+          <p className="row"><ShieldAlert size={20} /> Hanya bos. Staff tidak dapat melihat laporan kas toko.</p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
         </GlassCard>
       </div>
     );
@@ -296,7 +301,7 @@ export default function LaporanPage() {
         <GlassCard className="hero-card">
           <h2 className="section-title">Verifikasi Data Demo — 6 Des 2026</h2>
           {!demo.dataDitemukan ? (
-            <p className="muted" style={{ marginTop: 8 }}>Data demo tidak ditemukan (sudah dihapus lewat Pengaturan → Hapus Data Demo).</p>
+            <p className="muted" style={{ marginTop: 8 }}>Mode demo tidak aktif — tidak ada data demo di perangkat ini. Nyalakan dari Pengaturan → Mode Demo untuk mencoba skenario Rp960.000.</p>
           ) : (
             <>
               <p className="muted" style={{ marginTop: 4 }}>

@@ -1,42 +1,43 @@
 'use client';
 /**
- * app/scan/page.tsx — alur scan nota (TANPA jalan pintas):
+ * app/scan/page.tsx — alur scan nota FOTO SAJA (tanpa OCR):
  *
- * capture (kamera belakang / galeri)
+ * name (nama karyawan wajib diisi dulu)
+ *   -> capture (kamera belakang / galeri)
  *   -> selfie (kamera depan, otomatis; gagal = pakai foto profil / "tidak tersedia", scan tetap jalan)
  *   -> edit (putar, brightness/contrast, grayscale, sharpen, crop drag-select)
- *   -> OCR nyata (Tesseract.js ind+eng) -> review (edit inline)
+ *   -> review (draf kosong — staff ketik total manual, lalu pop-up "Cek Lagi")
  *   -> pop-up "Cek Lagi" -> Simpan Nota (satu-satunya jalur simpan)
  *   -> done (nomor nota + ringkasan)
  *
- * Simpan: ReceiptImage (foto asli terkompresi) + Receipt + OcrJob +
- * CashTransaction via applySale (tunai: kas += total, BUKAN diterima;
- * transfer/QRIS: kas fisik += 0) + audit log. IdempotencyKey per sesi scan +
- * tombol disabled saat menyimpan mencegah double-submit.
+ * TIDAK ADA OCR di alur ini (perintah user 14:06 WIB 6 Des 2026): hasil
+ * scan adalah FOTO nota itu sendiri. lib/ocr.ts tetap ada tapi hanya
+ * dipakai untuk util canvas murni (preprocessImage/compressImage/
+ * cropImage/makeThumbnail) — runOcr/parseReceiptText TIDAK pernah dipanggil
+ * di sini, dan TIDAK ADA record OcrJob yang dibuat.
+ *
+ * Simpan: ReceiptImage (foto asli terkompresi, putar/kontras/crop sudah
+ * diterapkan) + Receipt + [bila transfer/QRIS] ReceiptImage kedua sebagai
+ * bukti (Receipt.buktiImageId) + CashTransaction via applySale (tunai:
+ * kas += total, BUKAN diterima; transfer/QRIS: kas fisik += 0) + audit log.
+ * IdempotencyKey per sesi scan + tombol disabled saat menyimpan mencegah
+ * double-submit.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Camera, CheckCircle2, Crop, RotateCw, ScanLine, Sparkles, User as UserIcon } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Camera, CheckCircle2, Crop, RotateCw, ScanLine, ShieldAlert, Sparkles, User as UserIcon } from 'lucide-react';
 import CameraCapture from '@/components/CameraCapture';
 import ScanReview, { type ReceiptDraft, type SelfieStatus } from '@/components/ScanReview';
-import { Badge, Btn, GlassCard, Toast, useToast } from '@/components/ui';
+import WaShareButton from '@/components/WaShareButton';
+import { Badge, Btn, GlassCard, TextInput, Toast, useToast } from '@/components/ui';
 import { getCurrentUser } from '@/lib/auth';
 import { addRecord, db, DuplicateIdempotencyKeyError, logAudit, newId } from '@/lib/db';
 import { formatIDR, tanggalWIB } from '@/lib/format';
 import { applySale, nextReceiptNumber } from '@/lib/ledger';
-import {
-  compressImage,
-  cropImage,
-  describeOcrError,
-  makeThumbnail,
-  parseReceiptText,
-  preprocessImage,
-  runOcr,
-  type OcrFailure,
-  type ParsedReceipt,
-} from '@/lib/ocr';
-import type { CashTransaction, OcrJob, Receipt, ReceiptImage, User } from '@/lib/types';
+import { compressImage, cropImage, makeThumbnail, preprocessImage } from '@/lib/ocr';
+import type { CashTransaction, Receipt, ReceiptImage, User } from '@/lib/types';
 
-type Step = 'capture' | 'selfie' | 'edit' | 'review' | 'done';
+type Step = 'name' | 'capture' | 'selfie' | 'edit' | 'review' | 'done';
 
 interface CropRect {
   x0: number;
@@ -146,10 +147,34 @@ function CropSelector({
   );
 }
 
+/** Ukuran byte kira-kira dari sebuah dataUrl base64. */
+function dataUrlSizeBytes(dataUrl: string): number {
+  const b64 = dataUrl.split(',')[1] ?? '';
+  return Math.round((b64.length * 3) / 4);
+}
+
+/** Draf kosong untuk review: tanpa item, total 0 — staff ketik manual. */
+function emptyDraft(): ReceiptDraft {
+  return {
+    toko: '',
+    tanggalIso: new Date().toISOString(),
+    items: [],
+    diskon: 0,
+    ongkir: 0,
+    total: 0,
+    metode: 'tunai',
+    diterima: 0,
+    buktiDataUrl: null,
+  };
+}
+
 export default function ScanPage() {
   const { toasts, push } = useToast();
   const [user, setUser] = useState<User | null>(null);
-  const [step, setStep] = useState<Step>('capture');
+  const [step, setStep] = useState<Step>('name');
+  /** Nama karyawan yang memfoto — wajib diisi di langkah pertama, menempel
+   * di nota sebagai staffNama (bukan user.nama). */
+  const [staffNama, setStaffNama] = useState('');
   const [originalPhoto, setOriginalPhoto] = useState<string | null>(null);
   const [selfie, setSelfie] = useState<string | null>(null);
   const [selfieStatus, setSelfieStatus] = useState<SelfieStatus>('tidak-tersedia');
@@ -158,19 +183,15 @@ export default function ScanPage() {
   const [contrast, setContrast] = useState(1);
   const [grayscale, setGrayscale] = useState(false);
   const [sharpen, setSharpen] = useState(false);
-  const [ocrRunning, setOcrRunning] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState(0);
-  const [ocrStatus, setOcrStatus] = useState('');
-  /** Error OCR PERSISTEN (banner, bukan toast): tetap di layar sampai
-   * pengguna tekan Coba Lagi / Isi Manual Saja / batal. */
-  const [ocrError, setOcrError] = useState<OcrFailure | null>(null);
-  const [parsed, setParsed] = useState<ParsedReceipt | null>(null);
-  const [rawText, setRawText] = useState('');
-  const [ocrConfidence, setOcrConfidence] = useState(0);
+  const [processing, setProcessing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savedNomor, setSavedNomor] = useState<string | null>(null);
   const [savedTotal, setSavedTotal] = useState(0);
   const [savedId, setSavedId] = useState<string | null>(null);
+  /** Nota + foto yang baru disimpan — untuk tombol WA di layar sukses. */
+  const [savedReceipt, setSavedReceipt] = useState<Receipt | null>(null);
+  const [savedFotoDataUrl, setSavedFotoDataUrl] = useState<string | null>(null);
+  const [savedBuktiDataUrl, setSavedBuktiDataUrl] = useState<string | null>(null);
   const sessionKeyRef = useRef<string>('');
   const savingRef = useRef(false);
 
@@ -178,8 +199,35 @@ export default function ScanPage() {
     setUser(getCurrentUser());
   }, []);
 
+  /** Layar sukses: muat nota + foto/bukti tersimpan untuk tombol WA. */
+  useEffect(() => {
+    if (step !== 'done' || !savedId) return;
+    let hidup = true;
+    (async () => {
+      try {
+        const receipt = await db.receipts.get(savedId);
+        if (!hidup || !receipt) return;
+        const images = await db.receiptImages.where('receiptId').equals(savedId).toArray();
+        if (!hidup) return;
+        setSavedReceipt(receipt);
+        setSavedFotoDataUrl(images.find((im) => im.id === receipt.imageId)?.dataUrl ?? null);
+        setSavedBuktiDataUrl(
+          receipt.buktiImageId
+            ? (images.find((im) => im.id === receipt.buktiImageId)?.dataUrl ?? null)
+            : null,
+        );
+      } catch {
+        // Tombol WA tidak muncul bila muat gagal — nota tetap tersimpan.
+      }
+    })();
+    return () => {
+      hidup = false;
+    };
+  }, [step, savedId]);
+
   const resetAll = useCallback(() => {
-    setStep('capture');
+    setStep('name');
+    setStaffNama('');
     setOriginalPhoto(null);
     setSelfie(null);
     setSelfieStatus('tidak-tersedia');
@@ -188,12 +236,11 @@ export default function ScanPage() {
     setContrast(1);
     setGrayscale(false);
     setSharpen(false);
-    setParsed(null);
-    setRawText('');
-    setOcrConfidence(0);
-    setOcrError(null);
     setSavedNomor(null);
     setSavedId(null);
+    setSavedReceipt(null);
+    setSavedFotoDataUrl(null);
+    setSavedBuktiDataUrl(null);
     sessionKeyRef.current = '';
   }, []);
 
@@ -258,12 +305,14 @@ export default function ScanPage() {
     }
   };
 
-  const handleRunOcr = async () => {
+  /**
+   * Lanjut ke isi total: terapkan putar/kontras/crop ke foto (canvas murni,
+   * BUKAN pembaca teks) lalu ke layar review dengan draf kosong. Bila
+   * preprocessing gagal, pakai foto asli — alur tetap jalan.
+   */
+  const handleToReview = async () => {
     if (!originalPhoto) return;
-    setOcrRunning(true);
-    setOcrProgress(0);
-    setOcrError(null);
-    setOcrStatus('Menyiapkan gambar…');
+    setProcessing(true);
     try {
       const processed = await preprocessImage(originalPhoto, {
         rotation,
@@ -272,44 +321,17 @@ export default function ScanPage() {
         grayscale,
         sharpen,
       });
-      setOcrStatus('Membaca teks (Tesseract)…');
-      const result = await runOcr(processed, {
-        onProgress: (p, status) => {
-          setOcrProgress(Math.round(p * 100));
-          setOcrStatus(status === 'recognizing text' ? 'Membaca teks (Tesseract)…' : 'Mengunduh model bahasa…');
-        },
-      });
-      setParsed(result.parsed);
-      setRawText(result.rawText);
-      setOcrConfidence(result.confidence);
-      setStep('review');
-      if (result.parsed.needsManualEntry) {
-        push('OCR tidak berhasil membaca item/total — isi manual lewat edit inline, lalu Cek Lagi.', 'info');
-      } else {
-        push(`OCR selesai (confidence ${Math.round(result.confidence)}%). Periksa di pop-up Cek Lagi.`, 'success');
-      }
-    } catch (e) {
-      // Banner PERSISTEN (bukan cuma toast): penyebab + Coba Lagi + Isi Manual.
-      setOcrError(describeOcrError(e));
-      push(e instanceof Error ? `OCR gagal: ${e.message}` : 'OCR gagal.', 'error');
+      setOriginalPhoto(processed);
+    } catch {
+      push('Perbaikan foto gagal diterapkan — memakai foto asli.', 'info');
     } finally {
-      setOcrRunning(false);
+      setProcessing(false);
+      setStep('review');
     }
   };
 
-  /** Lewati OCR sepenuhnya: ke layar review dengan draf kosong — staff isi
-   * semua field manual lewat edit inline + pop-up "Cek Lagi" seperti biasa. */
-  const handleManualEntry = () => {
-    setParsed(parseReceiptText(''));
-    setRawText('');
-    setOcrConfidence(0);
-    setOcrError(null);
-    setStep('review');
-    push('Mode isi manual — OCR dilewati, isi semua field dari foto nota.', 'info');
-  };
-
   const handleSave = async (draft: ReceiptDraft) => {
-    if (!user || !originalPhoto || !parsed || savingRef.current) return;
+    if (!user || !originalPhoto || savingRef.current) return;
     savingRef.current = true;
     setSaving(true);
     try {
@@ -333,11 +355,30 @@ export default function ScanPage() {
         receiptId,
         dataUrl: compressed,
         mime: 'image/jpeg',
-        sizeBytes: Math.round(((compressed.length - 'data:image/jpeg;base64,'.length) * 3) / 4),
+        sizeBytes: dataUrlSizeBytes(compressed),
         createdBy: user.id,
         createdAt: nowIso,
         isDemo: false,
       };
+
+      // Bukti transfer/QRIS (bila ada): ReceiptImage kedua + Receipt.buktiImageId.
+      let buktiImageId: string | undefined;
+      if (draft.buktiDataUrl) {
+        const buktiCompressed = await compressImage(draft.buktiDataUrl, 1600, 0.82);
+        buktiImageId = newId('img');
+        const buktiImage: ReceiptImage = {
+          id: buktiImageId,
+          idempotencyKey: `${sessionKey}_bukti`,
+          receiptId,
+          dataUrl: buktiCompressed,
+          mime: 'image/jpeg',
+          sizeBytes: dataUrlSizeBytes(buktiCompressed),
+          createdBy: user.id,
+          createdAt: nowIso,
+          isDemo: false,
+        };
+        await addRecord('receiptImages', buktiImage);
+      }
 
       const receipt: Receipt = {
         id: receiptId,
@@ -361,9 +402,10 @@ export default function ScanPage() {
         status: 'lunas',
         sumber: 'scan',
         staffId: user.id,
-        staffNama: user.nama,
+        staffNama: staffNama.trim(),
         staffFotoUrl: selfie ?? undefined,
         imageId,
+        buktiImageId,
         verificationStatus: 'belum_diverifikasi',
         createdBy: user.id,
         createdAt: nowIso,
@@ -381,25 +423,10 @@ export default function ScanPage() {
         isDemo: false,
       };
 
-      const ocrJob: OcrJob = {
-        id: newId('ocr'),
-        idempotencyKey: `${sessionKey}_ocr`,
-        receiptId,
-        imageId,
-        status: 'done',
-        rawText,
-        fieldConfidences: parsed.fieldConfidences,
-        confidence: parsed.confidence,
-        createdBy: user.id,
-        createdAt: nowIso,
-        isDemo: false,
-      };
-
       try {
         await addRecord('receiptImages', image);
         await addRecord('receipts', receipt);
         await addRecord('cashTransactions', cashTx);
-        await addRecord('ocrJobs', ocrJob);
       } catch (e) {
         if (e instanceof DuplicateIdempotencyKeyError) {
           // Retry / double-submit: nota sudah tersimpan, jangan gandakan ledger.
@@ -415,7 +442,7 @@ export default function ScanPage() {
 
       await logAudit('receipt.create', 'receipt', user.id, {
         entitasId: receiptId,
-        detail: `Nota ${nomor} — ${formatIDR(draft.total)} (${draft.metode}), scan oleh ${user.nama}`,
+        detail: `Nota ${nomor} — ${formatIDR(draft.total)} (${draft.metode}), scan oleh ${staffNama.trim()}`,
       });
       await logAudit('sale.create', 'cash_transaction', user.id, {
         entitasId: cashTx.id,
@@ -435,14 +462,69 @@ export default function ScanPage() {
     }
   };
 
+  // BOS monitoring-only (rombak 6 Des 2026): bos TIDAK scan nota.
+  // Alur scan di bawah ini TIDAK diubah — hanya gate peran di depan.
+  if (user?.role === 'BOS') {
+    return (
+      <div className="stack">
+        <header>
+          <h1 className="page-title">Scan Nota</h1>
+          <p className="page-sub">Arahkan kamera ke nota fisik — staff mengoreksi sebelum simpan.</p>
+        </header>
+        <GlassCard className="hero-card">
+          <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak scan nota.</p>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            Scan nota dilakukan oleh staff. Bos memantau nota masuk dari dashboard (Antrian
+            Verifikasi).
+          </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
+        </GlassCard>
+      </div>
+    );
+  }
+
   return (
     <div className="stack">
       <header>
         <h1 className="page-title">Scan Nota</h1>
-        <p className="page-sub">Arahkan kamera ke nota fisik — OCR membaca angka &amp; item otomatis, staff mengoreksi sebelum simpan.</p>
+        <p className="page-sub">Foto nota, ketik total manual, cek lagi, simpan. Hasil scan adalah foto nota itu sendiri.</p>
       </header>
 
       <Toast toasts={toasts} />
+
+      {step === 'name' && (
+        <GlassCard className="hero-card">
+          <div className="stack">
+            <div>
+              <h2 className="section-title">Siapa yang scan?</h2>
+              <p className="muted" style={{ fontSize: 13 }}>
+                Isi nama karyawan yang memfoto nota ini. Nama ini menempel di nota beserta foto muka, untuk
+                verifikasi bos.
+              </p>
+            </div>
+            <TextInput
+              label="Nama karyawan"
+              value={staffNama}
+              placeholder="cth. Andi"
+              autoFocus
+              autoComplete="off"
+              onChange={(e) => setStaffNama(e.target.value)}
+            />
+            <div className="row" style={{ flexWrap: 'wrap' }}>
+              <Btn onClick={() => setStep('capture')} disabled={staffNama.trim().length === 0}>
+                <Camera size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Lanjut ke Kamera
+              </Btn>
+            </div>
+            {staffNama.trim().length === 0 && (
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                Isi nama dulu — tombol kamera aktif setelah nama terisi.
+              </p>
+            )}
+          </div>
+        </GlassCard>
+      )}
 
       {step === 'capture' && (
         <>
@@ -452,14 +534,14 @@ export default function ScanPage() {
             subtitle="Arahkan kamera ke nota • Nota TJ Kasir"
             captureLabel="Ambil Foto Nota"
             onCapture={handleCapture}
-            onCancel={() => push('Scan dibatalkan.', 'info')}
+            onCancel={() => setStep('name')}
           />
           <GlassCard className="hero-card">
             <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
               <Sparkles size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
               <p className="muted" style={{ fontSize: 13, margin: 0, flex: 1 }}>
-                Belum ada nota? Coba foto demo TASIK JAYA (tulisan tangan miring + watermark).
-                OCR kemungkinan besar gagal membaca itemnya — itu normal, isi manual lalu Cek Lagi.
+                Belum ada nota? Coba foto demo TASIK JAYA (tulisan tangan miring + watermark). Foto ini miring ~70° —
+                putaran sudah disetel, selfie tetap diminta.
               </p>
               <Btn variant="outline" onClick={handleDemoPhoto}>
                 Pakai Foto Demo TASIK JAYA
@@ -477,7 +559,7 @@ export default function ScanPage() {
               <p style={{ fontSize: 14, margin: 0 }}>
                 <strong>Foto muka staff (otomatis).</strong>{' '}
                 <span className="muted">
-                  Hadapkan kamera depan ke wajah {user?.nama ?? 'staff'} sebagai bukti siapa yang scan. Foto ini
+                  Hadapkan kamera depan ke wajah {staffNama.trim() || 'staff'} sebagai bukti siapa yang scan. Foto ini
                   terlampir di nota untuk verifikasi bos. Kalau gagal, scan tetap jalan — pakai foto profil, atau
                   dicatat &quot;foto muka tidak tersedia&quot;.
                 </span>
@@ -502,10 +584,10 @@ export default function ScanPage() {
         <GlassCard className="hero-card">
           <div className="stack">
             <div>
-              <h2 className="section-title">Perbaiki Foto Sebelum OCR</h2>
+              <h2 className="section-title">Perbaiki Foto Sebelum Disimpan</h2>
               <p className="muted" style={{ fontSize: 13 }}>
-                Putar bila nota miring, naikkan kontras bila tulisan pudar, atau crop ke area nota. OCR jalan setelah
-                ini — model OCR dimuat dari aplikasi ini (pertama kali butuh internet, lalu tersimpan di perangkat).
+                Putar bila nota miring, naikkan kontras bila tulisan pudar, atau crop ke area nota. Perbaikan ini
+                diterapkan ke foto yang disimpan.
               </p>
             </div>
 
@@ -547,53 +629,14 @@ export default function ScanPage() {
                 <input type="checkbox" checked={sharpen} onChange={(e) => setSharpen(e.target.checked)} /> Tajamkan
               </label>
               <span className="muted" style={{ fontSize: 12 }}>
-                Pratinjau di atas menampilkan foto asli; putar/kontras diterapkan saat OCR jalan.
+                Pratinjau di atas menampilkan foto asli; putar/kontras diterapkan saat lanjut ke isi total.
               </span>
             </div>
 
-            {ocrRunning && (
-              <div>
-                <p style={{ fontSize: 13, margin: '0 0 6px' }}>
-                  {ocrStatus} {ocrProgress > 0 ? `${ocrProgress}%` : ''}
-                </p>
-                <div style={{ height: 8, borderRadius: 4, background: 'var(--input-bg)', overflow: 'hidden' }}>
-                  <div style={{ height: '100%', width: `${ocrProgress}%`, background: 'var(--accent)', transition: 'width 0.3s' }} />
-                </div>
-              </div>
-            )}
-
-            {ocrError && !ocrRunning && (
-              <div
-                role="alert"
-                style={{
-                  border: '1px solid rgba(248, 113, 113, 0.55)',
-                  background: 'rgba(248, 113, 113, 0.10)',
-                  borderRadius: 12,
-                  padding: '14px 16px',
-                }}
-              >
-                <p style={{ fontSize: 15, fontWeight: 800, margin: '0 0 4px', color: '#f87171' }}>
-                  OCR gagal — {ocrError.title}
-                </p>
-                <p style={{ fontSize: 13.5, margin: '0 0 4px' }}>{ocrError.detail}</p>
-                <p className="muted" style={{ fontSize: 12, margin: '0 0 12px', wordBreak: 'break-word' }}>
-                  Detail teknis: {ocrError.rawMessage}
-                </p>
-                <div className="row" style={{ flexWrap: 'wrap' }}>
-                  <Btn variant="primary" onClick={handleRunOcr}>
-                    <ScanLine size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Coba Lagi
-                  </Btn>
-                  <Btn variant="outline" onClick={handleManualEntry}>
-                    Isi Manual Saja
-                  </Btn>
-                </div>
-              </div>
-            )}
-
             <div className="row" style={{ flexWrap: 'wrap' }}>
-              <Btn onClick={handleRunOcr} disabled={ocrRunning} loading={ocrRunning}>
+              <Btn onClick={handleToReview} disabled={processing} loading={processing}>
                 <ScanLine size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} />
-                Jalankan OCR
+                Lanjut ke Isi Total
               </Btn>
               <Btn variant="outline" onClick={() => setStep('capture')}>
                 <Camera size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Scan Ulang
@@ -606,16 +649,14 @@ export default function ScanPage() {
         </GlassCard>
       )}
 
-      {step === 'review' && parsed && originalPhoto && user && (
+      {step === 'review' && originalPhoto && user && (
         <ScanReview
           key={sessionKeyRef.current}
-          parsed={parsed}
+          initialDraft={emptyDraft()}
           photoDataUrl={originalPhoto}
-          staffNama={user.nama}
+          staffNama={staffNama.trim()}
           staffFotoUrl={selfie}
           selfieStatus={selfieStatus}
-          ocrConfidence={ocrConfidence}
-          rawText={rawText}
           saving={saving}
           onSave={handleSave}
           onRescan={resetAll}
@@ -632,6 +673,14 @@ export default function ScanPage() {
             <p style={{ fontSize: 15, margin: 0 }}>
               Total <strong>{formatIDR(savedTotal)}</strong> — menunggu verifikasi bos.
             </p>
+            {savedReceipt ? (
+              <WaShareButton
+                receipt={savedReceipt}
+                fotoNotaDataUrl={savedFotoDataUrl}
+                buktiDataUrl={savedBuktiDataUrl}
+                staffNama={staffNama.trim()}
+              />
+            ) : null}
             <div className="row" style={{ flexWrap: 'wrap' }}>
               <Btn onClick={resetAll}>
                 <ScanLine size={18} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Scan Nota Lain
