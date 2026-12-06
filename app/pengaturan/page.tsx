@@ -44,7 +44,7 @@ import {
   newId,
   restore,
 } from '@/lib/db';
-import { getBossPinHash, getCurrentUser, getTheme, setBossPin, setCurrentUser, setTheme, verifyBossPin } from '@/lib/auth';
+import { getBossPinHash, getCurrentUser, getTheme, isBossPinDefault, setBossPin, setCurrentUser, setTheme, verifyBossPin } from '@/lib/auth';
 import { getBossWaNumber, setBossWaNumber } from '@/lib/wa';
 import { downloadTextFile } from '@/lib/export';
 import { formatIDR, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
@@ -121,6 +121,10 @@ export default function PengaturanPage() {
 
   // PIN
   const [pinSudahDiubah, setPinSudahDiubah] = useState(false);
+  // Ada PIN tersimpan (hash ada) — bedakan dari "PIN sudah diubah dari
+  // default": hash 1234 yang diabadikan saat hapus demo tetap berarti
+  // PIN masih default (FIX-PIN, BUG 1b).
+  const [hasPin, setHasPin] = useState(false);
   const [pinLama, setPinLama] = useState('');
   const [pinBaru, setPinBaru] = useState('');
   const [pinKonfirm, setPinKonfirm] = useState('');
@@ -164,7 +168,11 @@ export default function PengaturanPage() {
     const logoRow = await db.settings.get('storeLogo');
     if (logoRow?.value) setLogoUrl(logoRow.value);
     setUsers(await db.users.toArray());
-    setPinSudahDiubah((await getBossPinHash()) !== null);
+    // Status PIN membandingkan NILAI PIN dengan default (FIX-PIN, BUG 1b):
+    // hash 1234 yang diabadikan saat hapus demo tetap "Masih PIN default".
+    const pinHash = await getBossPinHash();
+    setHasPin(pinHash !== null);
+    setPinSudahDiubah(!(await isBossPinDefault()));
     setWaBos(toLocalWa(await getBossWaNumber()));
     // isDemo boolean — JANGAN .equals(1) (tidak cocok) / .equals(true) (DataError).
     setDemoCount(await db.cashTransactions.filter((r) => r.isDemo === true).count());
@@ -178,6 +186,17 @@ export default function PengaturanPage() {
 
   useEffect(() => {
     loadAll().catch(() => undefined).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Mode Bos bisa dibuka dari AppShell (PinPad global, FIX-PIN BUG 2) —
+  // segarkan halaman ini tanpa reload saat role berubah di halaman mana pun.
+  useEffect(() => {
+    const onRole = () => {
+      loadAll().catch(() => undefined);
+    };
+    window.addEventListener('nota-tj:role-changed', onRole);
+    return () => window.removeEventListener('nota-tj:role-changed', onRole);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -351,7 +370,8 @@ export default function PengaturanPage() {
       setPinLama('');
       setPinBaru('');
       setPinKonfirm('');
-      setPinSudahDiubah(true);
+      setHasPin(true);
+      setPinSudahDiubah(!(await isBossPinDefault()));
       push('PIN bos berhasil diubah.', 'success');
     } catch (e) {
       push(`Gagal mengubah PIN: ${e instanceof Error ? e.message : 'error'}`, 'error');
@@ -391,7 +411,8 @@ export default function PengaturanPage() {
       setPinLama('');
       setPinBaru('');
       setPinKonfirm('');
-      setPinSudahDiubah(true);
+      setHasPin(true);
+      setPinSudahDiubah(!(await isBossPinDefault()));
       push('PIN bos diatur. Bos kini bisa masuk Mode Bos dengan PIN ini.', 'success');
     } catch (e) {
       push(`Gagal mengatur PIN: ${e instanceof Error ? e.message : 'error'}`, 'error');
@@ -747,7 +768,7 @@ export default function PengaturanPage() {
       </Section>
 
       {/* ---- PIN bos pertama kali — hanya bila belum ada PIN tersimpan ---- */}
-      {!isBoss && !pinSudahDiubah ? (
+      {!isBoss && !hasPin ? (
         <Section title="Atur PIN Bos (Pertama Kali)" icon={<KeyRound size={18} />}>
           <p className="muted">
             Belum ada PIN bos di perangkat ini. Atur PIN pertama kali di sini — PIN ini dipakai bos untuk
@@ -778,7 +799,7 @@ export default function PengaturanPage() {
       {/* ---- Modal hapus demo ---- */}
       <Modal open={confirmHapusDemo} onClose={() => setConfirmHapusDemo(false)} title="Hapus Data Demo?">
         <div className="stack">
-          <p>Semua record demo ({demoCount} transaksi + nota, pengguna, dan audit demo) akan dihapus permanen. Data produksi TIDAK tersentuh.</p>
+          <p>Semua record demo ({demoCount} transaksi + nota, pengguna, dan audit demo) akan dihapus permanen. Data produksi TIDAK tersentuh. PIN bos juga TIDAK ikut terhapus.</p>
           <div className="row">
             <Btn variant="danger" onClick={doClearDemo}>Ya, Hapus Demo</Btn>
             <Btn variant="ghost" onClick={() => setConfirmHapusDemo(false)}>Batal</Btn>

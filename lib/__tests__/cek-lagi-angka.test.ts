@@ -63,10 +63,40 @@ describe('gateAngkaNota — angka TASIK JAYA', () => {
     expect(g.issues.some((i) => i.includes('Total nota masih kosong'))).toBe(true);
   });
 
-  it('0 item memblokir', () => {
+  it('0 item + total 0 tetap memblokir (total wajib diisi)', () => {
     const g = gateAngkaNota([], 0);
     expect(g.numbersOk).toBe(false);
-    expect(g.issues.some((i) => i.includes('Belum ada item'))).toBe(true);
+    expect(g.issues.some((i) => i.includes('Total nota masih kosong'))).toBe(true);
+  });
+
+  it('0 item + total > 0 LOLOS (mode total-saja: tanpa rincian baris)', () => {
+    const g = gateAngkaNota([], TASIK_TOTAL, { metode: 'tunai', diterima: TASIK_TOTAL });
+    expect(g.numbersOk).toBe(true);
+    expect(g.totalMismatch).toBe(false);
+    expect(g.issues).toHaveLength(0);
+    // Transfer juga lolos tanpa item.
+    expect(gateAngkaNota([], TASIK_TOTAL, { metode: 'transfer' }).numbersOk).toBe(true);
+  });
+
+  it('gate bukti: transfer/QRIS tanpa bukti memblokir, dengan bukti lolos, tunai tanpa bukti lolos', () => {
+    const tanpaBukti = gateAngkaNota([], TASIK_TOTAL, { metode: 'transfer', butuhBukti: true, buktiAda: false });
+    expect(tanpaBukti.numbersOk).toBe(false);
+    expect(tanpaBukti.buktiOk).toBe(false);
+    expect(tanpaBukti.issues.some((i) => i.includes('Wajib upload bukti transfer/QRIS yang jelas'))).toBe(true);
+
+    const denganBukti = gateAngkaNota([], TASIK_TOTAL, { metode: 'transfer', butuhBukti: true, buktiAda: true });
+    expect(denganBukti.numbersOk).toBe(true);
+    expect(denganBukti.buktiOk).toBe(true);
+
+    const qrisDenganBukti = gateAngkaNota(TASIK, TASIK_TOTAL, { metode: 'qris', butuhBukti: true, buktiAda: true });
+    expect(qrisDenganBukti.numbersOk).toBe(true);
+    const qrisTanpaBukti = gateAngkaNota(TASIK, TASIK_TOTAL, { metode: 'qris', butuhBukti: true, buktiAda: false });
+    expect(qrisTanpaBukti.numbersOk).toBe(false);
+
+    // Tunai tidak butuh bukti.
+    const tunai = gateAngkaNota([], TASIK_TOTAL, { metode: 'tunai', diterima: TASIK_TOTAL, butuhBukti: false, buktiAda: false });
+    expect(tunai.numbersOk).toBe(true);
+    expect(tunai.buktiOk).toBe(true);
   });
 
   it('qty × harga != jumlah memblokir + menandai baris + menyebut seharusnya', () => {

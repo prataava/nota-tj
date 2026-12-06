@@ -79,11 +79,13 @@ describe('clearDemoData — hanya isDemo === true (boolean) yang dihapus', () =>
     expect(await db.receipts.count()).toBe(0);
   });
 
-  it('menonaktifkan PIN default demo (demoMode dihapus)', async () => {
+  it('menghapus flag demoMode dan demoSeeded', async () => {
     await db.settings.put({ key: 'demoMode', value: '1' });
+    await db.settings.put({ key: 'demoSeeded', value: '1' });
     await db.receipts.add(receipt('r-true', true));
     await clearDemoData();
     expect(await db.settings.get('demoMode')).toBeUndefined();
+    expect(await db.settings.get('demoSeeded')).toBeUndefined();
   });
 
   it('tidak menyentuh settings lain', async () => {

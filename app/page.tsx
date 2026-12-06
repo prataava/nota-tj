@@ -16,9 +16,11 @@
  * - STAFF: HANYA data sendiri (filter by createdBy / receipt.staffId =
  *   user saat ini). TIDAK ADA total uang toko, saldo kas, atau total ke bos.
  * - Shortcut PIN Mode Bos tersembunyi: Nav mengirim event
- *   'nota-tj:bos-pin-request' saat logo diketuk 3x (AppShell); halaman ini
- *   membuka PinPad. Judul "Nota TJ" di halaman ini juga bisa diketuk 3x
- *   (pengganti logo di HP — bottom nav tidak punya logo).
+ *   'nota-tj:bos-pin-request' saat logo diketuk 3x (AppShell) — PinPad
+ *   global tinggal di AppShell (FIX-PIN, BUG 2), jadi dialog terbuka dari
+ *   SEMUA halaman. Judul "Nota TJ" di halaman ini juga bisa diketuk 3x
+ *   (pengganti logo di HP — bottom nav tidak punya logo) dan mengirim
+ *   event yang sama.
  * - Semua angka dari computeBalances() / agregat yang sama aturannya atas
  *   transaksi nyata (seed demo). TIDAK ADA angka hardcode.
  * - "Hari ini" dihitung WIB; bila belum ada transaksi hari ini, dipakai
@@ -55,7 +57,6 @@ import { getCurrentUser, setRole } from '@/lib/auth';
 import { formatIDR, formatTanggalWIB, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
 import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, Toast, useToast } from '@/components/ui';
 import { DemoBadge } from '@/components/DemoBadge';
-import { PinPad } from '@/components/PinPad';
 import type { CashTransaction, Receipt as ReceiptRecord, Role, User } from '@/lib/types';
 
 const ACCOUNT_LABEL: Record<string, string> = {
@@ -379,7 +380,6 @@ export default function DashboardPage() {
   const [isDemo, setIsDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [pinOpen, setPinOpen] = useState(false);
   const titleTapsRef = useRef<number[]>([]);
   // Antrian verifikasi (BOS): thumbnail foto asli per nota menunggu.
   const [pendingImages, setPendingImages] = useState<Record<string, string>>({});
@@ -573,34 +573,13 @@ export default function DashboardPage() {
     [activityRows, myId],
   );
 
-  const openPinPad = useCallback(() => {
-    if (getCurrentUser().role === 'BOS') {
-      pushRef.current('Anda sudah dalam Mode Bos', 'info');
-      return;
-    }
-    setPinOpen(true);
-  }, []);
-
-  // Shortcut tersembunyi: AppShell mengirim event ini saat logo diketuk 3x.
+  // Mode Bos bisa dibuka dari AppShell (PinPad global, FIX-PIN BUG 2) —
+  // segarkan user/role halaman ini tanpa reload saat role berubah
+  // (mis. PIN dimasukkan saat sedang di dashboard).
   useEffect(() => {
-    const onReq = () => openPinPad();
-    window.addEventListener('nota-tj:bos-pin-request', onReq);
-    return () => window.removeEventListener('nota-tj:bos-pin-request', onReq);
-  }, [openPinPad]);
-
-  const handlePinSuccess = useCallback(() => {
-    setPinOpen(false);
-    const u = getCurrentUser();
-    setRole('BOS');
-    setUser(getCurrentUser());
-    logAudit('auth.mode_bos', 'user', u.id, { detail: 'Masuk Mode Bos via PIN' }).catch(
-      () => undefined,
-    );
-    // Beri tahu AppShell (tanpa reload): Nav + dashboard berganti ke BOS.
-    window.dispatchEvent(
-      new CustomEvent('nota-tj:role-changed', { detail: { role: 'BOS' as Role } }),
-    );
-    pushRef.current('Mode Bos aktif', 'success');
+    const onRole = () => setUser(getCurrentUser());
+    window.addEventListener('nota-tj:role-changed', onRole);
+    return () => window.removeEventListener('nota-tj:role-changed', onRole);
   }, []);
 
   const exitBoss = useCallback(() => {
@@ -618,13 +597,14 @@ export default function DashboardPage() {
   }, []);
 
   // Pengganti logo di HP: bottom nav tidak punya logo, jadi judul bisa diketuk 3x.
+  // PinPad global tinggal di AppShell — kirim event yang sama seperti logo.
   const handleTitleTap = () => {
     if (role !== 'STAFF') return;
     // Jendela 2500 ms (lib/tripleTap): ketukan tempo normal tetap terhitung.
     titleTapsRef.current = recordTap(titleTapsRef.current, Date.now());
     if (isTripleTap(titleTapsRef.current)) {
       titleTapsRef.current = [];
-      openPinPad();
+      window.dispatchEvent(new CustomEvent('nota-tj:bos-pin-request'));
     }
   };
 
@@ -1181,7 +1161,6 @@ export default function DashboardPage() {
         </div>
       </Modal>
 
-      <PinPad open={pinOpen} onClose={() => setPinOpen(false)} onSuccess={handlePinSuccess} />
       <Toast toasts={toasts} />
     </div>
   );

@@ -19,6 +19,7 @@
  * dataUrl bisa dibuka ukuran penuh (lightbox) dari detail nota.
  */
 import Dexie, { type Table } from 'dexie';
+import { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex } from './pinHash';
 import type {
   AuditLog,
   CashTransaction,
@@ -187,9 +188,16 @@ export async function getReceiptImage(receiptId: string): Promise<ReceiptImage |
  * IndexedDB) dan JANGAN `.equals(true)` (boolean bukan key IndexedDB yang
  * valid — melempar DataError). `.filter()` dievaluasi di memori.
  *
- * Sekalian menonaktifkan PIN default demo: settings demoMode dihapus, jadi
- * setelah demo dibersihkan instalasi menjadi produksi dan PIN default
- * ditolak (lihat verifyBossPin di lib/auth.ts).
+ * PIN BOS TIDAK BOLEH IKUT TERHAPUS (FIX-PIN, BUG 1 — KRITIS): PIN default
+ * 1234 hanya diterima bila demoMode === '1' (lihat verifyBossPin di
+ * lib/auth.ts). Bila belum ada PIN tersimpan dan demoMode ikut dihapus,
+ * bos langsung kekunci (PIN 1234 ditolak, "Belum ada PIN bos"). Maka
+ * SEBELUM flag demo dihapus, PIN yang sedang berlaku diabadikan: bila
+ * belum ada bossPinHash DAN demoMode sedang '1' (artinya PIN 1234 sedang
+ * berlaku), PIN 1234 disimpan sebagai hash bersalt — jadi tetap berfungsi
+ * setelah demo dibersihkan. Bila PIN lain sudah diatur (hash sudah ada),
+ * hash/salt itu TIDAK disentuh. Data real TIDAK disentuh.
+ * Flag demo yang dihapus: demoMode + demoSeeded.
  */
 export async function clearDemoData(): Promise<void> {
   const tables: TableName[] = [
@@ -208,11 +216,22 @@ export async function clearDemoData(): Promise<void> {
     'dailyClosings',
     'syncQueue',
   ];
+  // Abadikan PIN yang sedang berlaku SEBELUM flag demo dihapus (di luar
+  // transaksi hapus — hash/salt ditulis sebagai settings biasa).
+  const demoMode = (await db.settings.get('demoMode'))?.value;
+  const existingHash = await db.settings.get('bossPinHash');
+  if (!existingHash && demoMode === '1') {
+    const salt = randomPinSaltHex();
+    const hash = await hashPinSalted(DEMO_BOSS_PIN, salt);
+    await db.settings.put({ key: 'bossPinSalt', value: salt });
+    await db.settings.put({ key: 'bossPinHash', value: hash });
+  }
   await db.transaction('rw', [...tables.map((t) => db.table(t)), db.settings], async () => {
     for (const name of tables) {
       await db.table(name).filter((r: { isDemo?: unknown }) => r.isDemo === true).delete();
     }
     await db.settings.delete('demoMode');
+    await db.settings.delete('demoSeeded');
   });
 }
 

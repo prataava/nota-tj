@@ -21,31 +21,16 @@
  *   bukan benteng.
  */
 import { db } from './db';
+import { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
 import type { Role, User } from './types';
+
+// Re-export primitif hash PIN (implementasi di lib/pinHash.ts — dipisah
+// agar lib/db.ts bisa memakainya tanpa import sirkular). Impor yang sudah
+// ada dari '@/lib/auth' tetap berfungsi.
+export { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
 
 const USER_KEY = 'nota-tj:user';
 const THEME_KEY = 'nota-tj:theme';
-
-/** PIN default — DEMO ONLY. Dipakai bila belum ada PIN bos tersimpan. */
-export const DEMO_BOSS_PIN = '1234';
-
-export async function sha256Hex(text: string): Promise<string> {
-  const data = new TextEncoder().encode(text);
-  const hash = await crypto.subtle.digest('SHA-256', data);
-  return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** Salt acak 16 byte (32 hex) — satu salt per instalasi, diganti tiap setBossPin. */
-export function randomPinSaltHex(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/** Hash PIN format baru: sha256(salt + ':' + pin). */
-export async function hashPinSalted(pin: string, salt: string): Promise<string> {
-  return sha256Hex(`${salt}:${pin}`);
-}
 
 function readLocalUser(): User | null {
   if (typeof window === 'undefined') return null;
@@ -96,6 +81,26 @@ export async function getBossPinHash(): Promise<string | null> {
 export async function getBossPinSalt(): Promise<string | null> {
   const row = await db.settings.get('bossPinSalt');
   return row?.value ?? null;
+}
+
+/**
+ * Apakah PIN bos yang sedang berlaku MASIH PIN default 1234? (FIX-PIN,
+ * BUG 1b — status di Pengaturan HARUS membandingkan nilai PIN, bukan
+ * sekadar "ada hash tersimpan".)
+ *
+ * - Belum ada hash tersimpan: efektif default hanya bila mode demo di-arm
+ *   (demoMode === '1') — tanpa itu tidak ada PIN yang berlaku.
+ * - Hash tersimpan: bandingkan hash PIN default dengan salt yang sama
+ *   (format bersalt; format lama tanpa salt dibandingkan langsung).
+ */
+export async function isBossPinDefault(): Promise<boolean> {
+  const stored = await getBossPinHash();
+  if (!stored) {
+    return (await db.settings.get('demoMode'))?.value === '1';
+  }
+  const salt = await getBossPinSalt();
+  if (salt) return (await hashPinSalted(DEMO_BOSS_PIN, salt)) === stored;
+  return (await sha256Hex(DEMO_BOSS_PIN)) === stored;
 }
 
 /**

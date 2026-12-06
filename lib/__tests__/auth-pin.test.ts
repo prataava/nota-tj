@@ -1,6 +1,12 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { DEMO_BOSS_PIN, getBossPinHash, setBossPin, verifyBossPin } from '../auth';
+import {
+  DEMO_BOSS_PIN,
+  getBossPinHash,
+  isBossPinDefault,
+  setBossPin,
+  verifyBossPin,
+} from '../auth';
 import { db } from '../db';
 import { seedDemo } from '../seed';
 
@@ -38,12 +44,72 @@ describe('verifyBossPin — PIN default HANYA bila mode demo di-arm (demoMode ==
     expect(await verifyBossPin('123456')).toBe(false);
   });
 
-  it('setelah hapus demo (clearDemoData) → PIN default DITOLAK lagi', async () => {
+  it('setelah hapus demo (clearDemoData) → PIN default TETAP DITERIMA (FIX-PIN BUG 1)', async () => {
     const { clearDemoData } = await import('../db');
     await seedDemo();
     expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(true);
+    expect(await getBossPinHash()).toBeNull(); // belum ada PIN tersimpan
     await clearDemoData();
+    // demoMode hilang, tapi PIN 1234 tetap berfungsi — clearDemoData
+    // mengabadikannya sebagai hash bersalt sebelum menghapus flag demo.
+    expect((await db.settings.get('demoMode'))?.value).toBeUndefined();
+    expect(await getBossPinHash()).not.toBeNull();
+    expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(true);
+    expect(await verifyBossPin('0000')).toBe(false);
+  });
+
+  it('hapus demo tidak mengubah PIN lain yang sudah diatur', async () => {
+    const { clearDemoData } = await import('../db');
+    await seedDemo();
+    await setBossPin('5678');
+    const hashBefore = await getBossPinHash();
+    await clearDemoData();
+    expect(await getBossPinHash()).toBe(hashBefore);
+    expect(await verifyBossPin('5678')).toBe(true);
     expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(false);
+  });
+
+  it('hapus demo tanpa demoMode dan tanpa PIN → tidak menciptakan PIN', async () => {
+    const { clearDemoData } = await import('../db');
+    await clearDemoData();
+    expect(await getBossPinHash()).toBeNull();
+    expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(false);
+  });
+});
+
+describe('isBossPinDefault — status PIN membandingkan nilai, bukan keberadaan hash (FIX-PIN BUG 1b)', () => {
+  it('fresh tanpa demo → false (tidak ada PIN yang berlaku)', async () => {
+    expect(await isBossPinDefault()).toBe(false);
+  });
+
+  it('demo aktif (belum ada hash) → true', async () => {
+    await seedDemo();
+    expect(await isBossPinDefault()).toBe(true);
+  });
+
+  it('PIN 5678 diatur → false', async () => {
+    await setBossPin('5678');
+    expect(await isBossPinDefault()).toBe(false);
+  });
+
+  it('PIN 1234 diatur eksplisit → true (nilainya tetap default)', async () => {
+    await setBossPin('1234');
+    expect(await isBossPinDefault()).toBe(true);
+  });
+
+  it('setelah hapus demo dengan PIN default → true (hash 1234 diabadikan)', async () => {
+    const { clearDemoData } = await import('../db');
+    await seedDemo();
+    await clearDemoData();
+    expect(await isBossPinDefault()).toBe(true);
+  });
+
+  it('setelah hapus demo dengan PIN 5678 → false', async () => {
+    const { clearDemoData } = await import('../db');
+    await seedDemo();
+    await setBossPin('5678');
+    await clearDemoData();
+    expect(await isBossPinDefault()).toBe(false);
   });
 });
 

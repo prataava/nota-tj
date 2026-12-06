@@ -1,33 +1,30 @@
 'use client';
 /**
  * app/bos/page.tsx — Penyerahan ke Bos (B4) — MONITORING-ONLY untuk bos
- * (rombak 6 Des 2026): bos HANYA memantau riwayat penyerahan + saldo.
- * Form pencatatan penyerahan ("SUDAH DIBERIKAN KE BOS") DIHAPUS dari
- * halaman ini — penyerahan dicatat STAFF lewat /ambil kategori
- * "Pengambilan oleh bos". Satu-satunya aksi bos di sini: Batalkan
- * penyerahan (keputusan koreksi ber-alasan + audit log; uang kembali
- * ke kas asal) — tanpa itu penyerahan yang salah catat tidak bisa
- * dikoreksi dari mana pun.
+ * (rombak 6 Des 2026; keputusan user 7 Des 2026: tombol "Batalkan
+ * penyerahan" DIHAPUS — bos 100% tanpa aksi kas, hanya memantau).
+ * Bos HANYA memantau riwayat penyerahan + saldo. Form pencatatan
+ * penyerahan ("SUDAH DIBERIKAN KE BOS") sudah dihapus dari halaman ini —
+ * penyerahan dicatat STAFF lewat /ambil kategori "Pengambilan oleh bos".
+ * Record penyerahan yang sudah dibatalkan SEBELUM penghapusan tombol tetap
+ * tampil berstatus 'Dibatalkan' (lihat isCancelled) — hanya riwayat,
+ * tidak ada aksi pembatalan lagi dari halaman ini.
  * - Total yang BELUM diserahkan = total uang toko saat ini.
  * - Total yang SUDAH diserahkan = akumulasi penyerahan (tidak termasuk
  *   yang sudah dibatalkan).
- * - Reversal HANYA lewat pembatalan ber-alasan + audit log: pembatalan
- *   menulis transaksi 'handover_cancel' (kas kembali ke akun asal, amount
- *   positif) dan menandai Handover.status = 'dibatalkan'. computeBalances
- *   mengurangi totalKeBos sebesar handover_cancel, sehingga angka "Sudah
- *   Diserahkan" (balances.totalKeBos) SAMA dengan Σ handovers aktif.
- *   Record lama yang dibatalkan sebelum field status ada dikenali lewat
- *   marker '[DIBATALKAN]' di catatan (lihat isCancelled).
+ * - Ledger: transaksi 'handover_cancel' lama tetap mengurangi totalKeBos
+ *   (lihat lib/ledger.ts), sehingga angka "Sudah Diserahkan"
+ *   (balances.totalKeBos) SAMA dengan Σ handovers aktif.
  */
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, HandCoins, ShieldAlert, Undo2, Wallet } from 'lucide-react';
-import { DuplicateIdempotencyKeyError, addRecord, db, logAudit, newId } from '@/lib/db';
-import { applyHandoverCancel, computeBalances, type Balances } from '@/lib/ledger';
+import { ArrowLeft, HandCoins, ShieldAlert, Wallet } from 'lucide-react';
+import { db } from '@/lib/db';
+import { computeBalances, type Balances } from '@/lib/ledger';
 import { formatIDR, formatTanggalWaktuWIB } from '@/lib/format';
 import { getCurrentUser } from '@/lib/auth';
 import type { CashAccount, Handover } from '@/lib/types';
-import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, TextInput, Toast, useToast } from '@/components/ui';
+import { AnimatedNumber, Badge, GlassCard, Skeleton, Toast, useToast } from '@/components/ui';
 
 const ACCOUNT_LABEL: Record<CashAccount, string> = {
   utama: 'Kas Utama',
@@ -50,14 +47,10 @@ export default function BosPage() {
   const [userNames, setUserNames] = useState<Record<string, string>>({});
   const [proofs, setProofs] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
-  const [userName, setUserName] = useState('');
   // BOS-ONLY: halaman penyerahan + saldo toko. Staff yang mau menyerahkan
   // uang memakai kategori "Pengambilan oleh bos" di /ambil (tetap berfungsi).
   const [isBoss, setIsBoss] = useState(false);
 
-  const [cancelTarget, setCancelTarget] = useState<Handover | null>(null);
-  const [cancelReason, setCancelReason] = useState('');
-  const [cancelling, setCancelling] = useState(false);
   const { toasts, push } = useToast();
 
   const load = async () => {
@@ -81,7 +74,6 @@ export default function BosPage() {
 
   useEffect(() => {
     const me = getCurrentUser();
-    setUserName(me.nama);
     setIsBoss(me.role === 'BOS');
     (async () => {
       try {
@@ -97,81 +89,13 @@ export default function BosPage() {
 
   // "Sudah Diserahkan" HARUS dari ledger (balances.totalKeBos), bukan hitung
   // manual dari tabel — keduanya sama karena handover_cancel mengurangi
-  // totalKeBos (lihat lib/ledger.ts). Total dibatalkan hanya info tampilan.
+  // totalKeBos (lihat lib/ledger.ts). Pembatalan sudah dihapus dari halaman
+  // ini (keputusan user 7 Des 2026); "Total Dibatalkan" hanya info tampilan
+  // untuk record yang dibatalkan sebelum penghapusan.
   const sudahDiserahkan = balances?.totalKeBos ?? 0;
   const totalDibatalkan = handovers
     .filter((h) => isCancelled(h))
     .reduce((sum, h) => sum + h.amount, 0);
-
-  const confirmCancel = async () => {
-    if (!cancelTarget || cancelling) return;
-    // Cek defensif: pembatalan penyerahan hanya untuk Bos (halaman ini
-    // sudah di-gate, tapi handler tetap dijaga bila dipanggil langsung).
-    if (!isBoss) {
-      push('Hanya Bos yang dapat membatalkan penyerahan', 'error');
-      setCancelTarget(null);
-      return;
-    }
-    if (isCancelled(cancelTarget)) {
-      push('Penyerahan ini sudah dibatalkan.', 'error');
-      setCancelTarget(null);
-      return;
-    }
-    if (!cancelReason.trim()) {
-      push('Alasan pembatalan wajib diisi', 'error');
-      return;
-    }
-    setCancelling(true);
-    try {
-      const createdBy = userName || getCurrentUser().nama;
-      const now = new Date().toISOString();
-      const reason = cancelReason.trim();
-      // Transaksi 'handover_cancel': uang kembali ke kas asal (amount positif)
-      // dan totalKeBos berkurang sebesar amount (lihat lib/ledger.ts).
-      const built = applyHandoverCancel({
-        amount: cancelTarget.amount,
-        fromAccount: cancelTarget.fromAccount,
-        penerima: cancelTarget.penerima,
-        catatan: `Pembatalan penyerahan ke ${cancelTarget.penerima} (${formatIDR(cancelTarget.amount)}) — alasan: ${reason}`,
-      });
-      const txId = newId('tx');
-      try {
-        await addRecord('cashTransactions', {
-          ...built,
-          id: txId,
-          // Deterministik per handover — satu handover hanya bisa dibatalkan
-          // sekali (status guard di atas), jadi retry tidak menggandakan ledger.
-          idempotencyKey: `tx_ho_cancel_${cancelTarget.id}`,
-          createdBy,
-          createdAt: now,
-          isDemo: false,
-        });
-      } catch (e) {
-        // Transaksi batal sudah tercatat (retry setelah simpan sebagian) —
-        // lanjut tandai handover-nya, jangan gandakan ledger.
-        if (!(e instanceof DuplicateIdempotencyKeyError)) throw e;
-      }
-      const existingNote = (cancelTarget.catatan ?? '').trim();
-      await db.handovers.update(cancelTarget.id, {
-        status: 'dibatalkan',
-        catatan: `${CANCEL_MARKER} ${formatTanggalWaktuWIB(now)} WIB oleh ${createdBy} — alasan: ${reason}${existingNote ? ` | catatan awal: ${existingNote}` : ''}`,
-      });
-      await logAudit('handover.cancel', 'handover', createdBy, {
-        entitasId: cancelTarget.id,
-        detail: `Pembatalan penyerahan ${formatIDR(cancelTarget.amount)} ke ${cancelTarget.penerima} — alasan: ${cancelReason.trim()}`,
-        before: JSON.stringify({ status: 'diserahkan', amount: cancelTarget.amount }),
-        after: JSON.stringify({ status: 'dibatalkan', amount: cancelTarget.amount }),
-      });
-      push('Penyerahan dibatalkan — uang kembali ke kas', 'success');
-      setCancelTarget(null);
-      setCancelReason('');
-      await load();
-    } catch (e) {
-      push(e instanceof Error ? e.message : 'Gagal membatalkan penyerahan', 'error');
-    } finally {
-      setCancelling(false);
-    }
-  };
 
   if (loading || !balances) {
     return (
@@ -301,15 +225,6 @@ export default function BosPage() {
                       <div style={{ fontWeight: 700, color: cancelled ? '#f87171' : '#4ade80', whiteSpace: 'nowrap' }}>
                         −{formatIDR(h.amount)}
                       </div>
-                      {!cancelled ? (
-                        <Btn
-                          variant="ghost"
-                          onClick={() => setCancelTarget(h)}
-                          style={{ marginTop: 8 }}
-                        >
-                          <Undo2 size={14} /> Batalkan
-                        </Btn>
-                      ) : null}
                     </div>
                   </div>
                 </GlassCard>
@@ -318,40 +233,6 @@ export default function BosPage() {
           </div>
         )}
       </section>
-
-      <Modal
-        open={cancelTarget !== null}
-        onClose={() => (cancelling ? undefined : setCancelTarget(null))}
-        title="Batalkan Penyerahan"
-      >
-        {cancelTarget ? (
-          <div className="stack">
-            <p>
-              Batalkan penyerahan <b>{formatIDR(cancelTarget.amount)}</b> ke{' '}
-              <b>{cancelTarget.penerima}</b> ({formatTanggalWaktuWIB(cancelTarget.createdAt)} WIB)?
-            </p>
-            <p className="muted" style={{ fontSize: 13 }}>
-              Uang sebesar nominal ini akan <b>kembali ke {ACCOUNT_LABEL[cancelTarget.fromAccount]}</b>
-              lewat transaksi penyeimbang, dan pembatalan dicatat di audit log. Riwayat penyerahan
-              tetap terlihat dengan status Dibatalkan.
-            </p>
-            <TextInput
-              label="Alasan pembatalan (wajib)"
-              value={cancelReason}
-              onChange={(e) => setCancelReason(e.target.value)}
-              placeholder="cth. Salah nominal, uang belum benar-benar diserahkan"
-            />
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <Btn variant="ghost" onClick={() => setCancelTarget(null)} disabled={cancelling}>
-                Batal
-              </Btn>
-              <Btn variant="danger" onClick={() => void confirmCancel()} loading={cancelling}>
-                <Undo2 size={16} /> Ya, Batalkan Penyerahan
-              </Btn>
-            </div>
-          </div>
-        ) : null}
-      </Modal>
     </div>
   );
 }
