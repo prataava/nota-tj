@@ -9,6 +9,9 @@
  * - Kartu info staff: nama + foto muka + waktu scan.
  * - Tombol Terima / Minta Perbaiki HANYA untuk BOS — ubah
  *   verificationStatus + verifiedBy/At + audit log; TIDAK menyentuh ledger.
+ * - Edit / Batalkan nota HANYA untuk STAFF pemilik nota (rombak 6 Des 2026:
+ *   bos monitoring-only — bos TIDAK edit/batalkan nota; bos hanya
+ *   Terima / Minta Perbaiki).
  * - Cetak (window.print + CSS print), Download PDF (jspdf), Bagikan
  *   (navigator.share, fallback salin tautan), Edit nota (audit log
  *   lama→baru), Pembatalan/reversal (record reversal + audit log, nota
@@ -44,6 +47,7 @@ import ReceiptView, {
   verificationTone,
   type StoreInfo,
 } from '@/components/ReceiptView';
+import WaShareButton from '@/components/WaShareButton';
 import type { CashTransaction, PaymentMethod, Receipt, ReceiptImage, ReceiptItem } from '@/lib/types';
 
 const DEFAULT_STORE: StoreInfo = {
@@ -66,6 +70,9 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
   const { toasts, push } = useToast();
   const [receipt, setReceipt] = useState<Receipt | null>(null);
   const [image, setImage] = useState<ReceiptImage | null>(null);
+  // Foto bukti bayar transfer/QRIS — field Receipt.buktiImageId ditambahkan
+  // agen SCAN ke lib/types.ts; sampai ada, baca via cast agar tsc tetap lolos.
+  const [buktiImage, setBuktiImage] = useState<ReceiptImage | null>(null);
   const [store, setStore] = useState<StoreInfo>(DEFAULT_STORE);
   const [role, setRole] = useState<'BOS' | 'STAFF'>('STAFF');
   const [userName, setUserName] = useState('');
@@ -113,6 +120,8 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
         ? await db.receiptImages.get(r.imageId)
         : await getReceiptImage(r.id);
       setImage(img ?? null);
+      const buktiId = (r as { buktiImageId?: string }).buktiImageId;
+      setBuktiImage(buktiId ? (await db.receiptImages.get(buktiId)) ?? null : null);
       const stores = await db.stores.toArray();
       if (stores[0]) {
         setStore({
@@ -132,8 +141,10 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
   }, [id]);
 
   const isBoss = role === 'BOS';
-  const canEdit = !!receipt && receipt.status !== 'batal' && (isBoss || receipt.staffId === userId);
-  const canCancel = !!receipt && receipt.status !== 'batal' && (isBoss || (receipt.staffId === userId && receipt.verificationStatus === 'belum_diverifikasi'));
+  // BOS monitoring-only: bos TIDAK edit / batalkan nota (reversal menyentuh
+  // ledger) — bos hanya Terima / Minta Perbaiki. Edit/batal hanya staff pemilik.
+  const canEdit = !!receipt && receipt.status !== 'batal' && !isBoss && receipt.staffId === userId;
+  const canCancel = !!receipt && receipt.status !== 'batal' && !isBoss && receipt.staffId === userId && receipt.verificationStatus === 'belum_diverifikasi';
   const editTotal = editRows.reduce((s, r) => s + r.qty * r.hargaSatuan, 0) + editOngkir;
   const editKembalian = editMetode === 'tunai' ? editDiterima - editTotal : 0;
 
@@ -583,6 +594,18 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
             <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
               Klik foto untuk melihat ukuran penuh.
             </p>
+            {photoSrc ? (
+              <div style={{ marginTop: 10 }}>
+                <a
+                  href={photoSrc}
+                  download={`nota-${receipt.nomor}.jpg`}
+                  className="btn btn-ghost"
+                  style={{ fontSize: 13.5 }}
+                >
+                  <Download size={16} /> Unduh Foto Nota
+                </a>
+              </div>
+            ) : null}
           </GlassCard>
         </section>
 
@@ -593,6 +616,39 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
           </GlassCard>
         </section>
       </div>
+
+      {/* Bukti pembayaran transfer/QRIS (bila ada) + unduh untuk lampiran manual WA */}
+      {receipt.metode !== 'tunai' ? (
+        <GlassCard className="hero-card">
+          <h2 className="section-title" style={{ marginBottom: 10 }}>
+            Bukti Pembayaran ({metodeLabel(receipt.metode)})
+          </h2>
+          {buktiImage ? (
+            <div>
+              <img
+                src={buktiImage.dataUrl}
+                alt={`Bukti pembayaran nota ${receipt.nomor}`}
+                style={{ maxWidth: '100%', borderRadius: 12, border: '1px solid var(--border-bright)' }}
+              />
+              <div style={{ marginTop: 10 }}>
+                <a
+                  href={buktiImage.dataUrl}
+                  download={`bukti-${receipt.nomor}.jpg`}
+                  className="btn btn-ghost"
+                  style={{ fontSize: 13.5 }}
+                >
+                  <Download size={16} /> Unduh Bukti Pembayaran
+                </a>
+              </div>
+            </div>
+          ) : (
+            <p className="muted" style={{ fontSize: 13.5 }}>
+              Belum ada foto bukti {metodeLabel(receipt.metode).toLowerCase()} terlampir pada
+              nota ini — pesan WA ke bos akan menulis itu dengan jujur.
+            </p>
+          )}
+        </GlassCard>
+      ) : null}
 
       {/* Kartu info staff */}
       <GlassCard className="hero-card">
@@ -682,6 +738,12 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       <GlassCard className="hero-card">
         <h2 className="section-title" style={{ marginBottom: 12 }}>Aksi</h2>
         <div className="row" style={{ flexWrap: 'wrap' }}>
+          <WaShareButton
+            receipt={receipt}
+            fotoNotaDataUrl={photoSrc ?? null}
+            buktiDataUrl={buktiImage?.dataUrl ?? null}
+            staffNama={userName}
+          />
           <Btn variant="ghost" onClick={() => window.print()}>
             <Printer size={17} /> Cetak
           </Btn>

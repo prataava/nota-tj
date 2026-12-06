@@ -17,7 +17,8 @@
  *   record Expense/Handover).
  */
 import { useEffect, useRef, useState } from 'react';
-import { Camera, HandCoins, Wallet } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Camera, HandCoins, ShieldAlert, Wallet } from 'lucide-react';
 import { ALLOWED_IMAGE_MIME, MAX_IMAGE_BYTES, addRecord, db, logAudit, newId } from '@/lib/db';
 import { applyExpense, applyHandover, applyTransferInternal, computeAccountBalances, computeBalances, type Balances } from '@/lib/ledger';
 import { formatIDR, formatTanggalWaktuWIB } from '@/lib/format';
@@ -347,6 +348,29 @@ export default function AmbilPage() {
         <h1 className="page-title">Ambil Uang</h1>
         <Skeleton className="hero-card" />
         <p className="muted">Memuat kas toko…</p>
+      </div>
+    );
+  }
+
+  // BOS monitoring-only (rombak 6 Des 2026): bos TIDAK melakukan
+  // operasional — tidak ambil uang. Riwayat penyerahan dipantau di /bos.
+  if (isBoss) {
+    return (
+      <div className="stack">
+        <header>
+          <h1 className="page-title">Ambil Uang</h1>
+          <p className="page-sub">Pengambilan kas untuk keperluan toko (dicatat + audit log).</p>
+        </header>
+        <GlassCard className="hero-card">
+          <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak mengambil uang.</p>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            Ambil uang dilakukan oleh staff. Bos memantau riwayat penyerahan di halaman
+            Penyerahan ke Bos.
+          </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
+        </GlassCard>
       </div>
     );
   }

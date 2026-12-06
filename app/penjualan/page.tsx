@@ -14,8 +14,9 @@
  * crossValidateReceipt tetap lolos dan diskon terlihat di nota digital.
  */
 import { useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { Plus, ShoppingCart, X } from 'lucide-react';
+import { ArrowLeft, Plus, ShieldAlert, ShoppingCart, X } from 'lucide-react';
 import { addRecord, db, logAudit, newId, DuplicateIdempotencyKeyError } from '@/lib/db';
 import { applySale, nextReceiptNumber } from '@/lib/ledger';
 import { formatIDR } from '@/lib/format';
@@ -51,6 +52,13 @@ export default function PenjualanPage() {
   const subtotal = rows.reduce((s, r) => s + r.qty * r.hargaSatuan, 0);
   const total = Math.max(0, subtotal - diskon + ongkir);
   const kembalian = metode === 'tunai' ? diterima - total : 0;
+
+  // BOS monitoring-only (rombak 6 Des 2026): bos TIDAK input penjualan.
+  const [role, setRole] = useState<'BOS' | 'STAFF'>('STAFF');
+
+  useEffect(() => {
+    setRole(getCurrentUser().role);
+  }, []);
 
   useEffect(() => {
     if (metode !== 'tunai') setDiterima(total);
@@ -204,6 +212,27 @@ export default function PenjualanPage() {
     } finally {
       setSaving(false);
     }
+  }
+
+  // BOS monitoring-only: bos TIDAK mencatat penjualan.
+  if (role === 'BOS') {
+    return (
+      <div className="stack">
+        <header>
+          <h1 className="page-title">Penjualan</h1>
+          <p className="page-sub">Catat penjualan baru — tunai, transfer, atau QRIS. Nota dibuat otomatis.</p>
+        </header>
+        <GlassCard className="hero-card">
+          <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak mencatat penjualan.</p>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            Penjualan dicatat oleh staff. Bos memantau penjualan per staff dari dashboard.
+          </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
+        </GlassCard>
+      </div>
+    );
   }
 
   return (

@@ -9,7 +9,8 @@
  * toko") tampil di daftar, dan total toko akhir tetap Rp960.000.
  */
 import { useEffect, useRef, useState } from 'react';
-import { Camera, Receipt, Wallet } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, Camera, Receipt, ShieldAlert, Wallet } from 'lucide-react';
 import { ALLOWED_IMAGE_MIME, MAX_IMAGE_BYTES, addRecord, db, logAudit, newId } from '@/lib/db';
 import { applyExpense, computeAccountBalances, computeBalances, type Balances } from '@/lib/ledger';
 import { formatIDR, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
@@ -260,6 +261,29 @@ export default function PengeluaranPage() {
         <h1 className="page-title">Pengeluaran</h1>
         <Skeleton className="hero-card" />
         <p className="muted">Memuat pengeluaran…</p>
+      </div>
+    );
+  }
+
+  // BOS monitoring-only (rombak 6 Des 2026): bos TIDAK melakukan
+  // operasional — tidak mencatat pengeluaran. Pengeluaran dipantau lewat
+  // dashboard, /kas, dan /laporan.
+  if (isBoss) {
+    return (
+      <div className="stack">
+        <header>
+          <h1 className="page-title">Pengeluaran</h1>
+          <p className="page-sub">Biaya operasional toko — kategori + bukti.</p>
+        </header>
+        <GlassCard className="hero-card">
+          <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak mencatat pengeluaran.</p>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            Pengeluaran dicatat oleh staff. Bos memantau lewat dashboard, Kas Toko, dan Laporan.
+          </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
+        </GlassCard>
       </div>
     );
   }

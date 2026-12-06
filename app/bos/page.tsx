@@ -1,14 +1,16 @@
 'use client';
 /**
- * app/bos/page.tsx — Penyerahan ke Bos (B4).
+ * app/bos/page.tsx — Penyerahan ke Bos (B4) — MONITORING-ONLY untuk bos
+ * (rombak 6 Des 2026): bos HANYA memantau riwayat penyerahan + saldo.
+ * Form pencatatan penyerahan ("SUDAH DIBERIKAN KE BOS") DIHAPUS dari
+ * halaman ini — penyerahan dicatat STAFF lewat /ambil kategori
+ * "Pengambilan oleh bos". Satu-satunya aksi bos di sini: Batalkan
+ * penyerahan (keputusan koreksi ber-alasan + audit log; uang kembali
+ * ke kas asal) — tanpa itu penyerahan yang salah catat tidak bisa
+ * dikoreksi dari mana pun.
  * - Total yang BELUM diserahkan = total uang toko saat ini.
  * - Total yang SUDAH diserahkan = akumulasi penyerahan (tidak termasuk
  *   yang sudah dibatalkan).
- * - Tombol [SUDAH DIBERIKAN KE BOS] → modal konfirmasi (nominal, sumber
- *   uang, nama penerima, catatan, foto bukti opsional) → ringkasan →
- *   simpan via applyHandover (kas toko berkurang + audit log).
- * - Sebagian boleh diserahkan; penyerahan boleh lebih dari satu kali.
- * - Staff boleh mencatat penyerahan (muncul di riwayat untuk verifikasi bos).
  * - Reversal HANYA lewat pembatalan ber-alasan + audit log: pembatalan
  *   menulis transaksi 'handover_cancel' (kas kembali ke akun asal, amount
  *   positif) dan menandai Handover.status = 'dibatalkan'. computeBalances
@@ -17,14 +19,15 @@
  *   Record lama yang dibatalkan sebelum field status ada dikenali lewat
  *   marker '[DIBATALKAN]' di catatan (lihat isCancelled).
  */
-import { useEffect, useRef, useState } from 'react';
-import { Camera, HandCoins, ShieldAlert, Undo2, Wallet } from 'lucide-react';
-import { ALLOWED_IMAGE_MIME, DuplicateIdempotencyKeyError, MAX_IMAGE_BYTES, addRecord, db, logAudit, newId } from '@/lib/db';
-import { applyHandover, applyHandoverCancel, computeAccountBalances, computeBalances, type Balances } from '@/lib/ledger';
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { ArrowLeft, HandCoins, ShieldAlert, Undo2, Wallet } from 'lucide-react';
+import { DuplicateIdempotencyKeyError, addRecord, db, logAudit, newId } from '@/lib/db';
+import { applyHandoverCancel, computeBalances, type Balances } from '@/lib/ledger';
 import { formatIDR, formatTanggalWaktuWIB } from '@/lib/format';
 import { getCurrentUser } from '@/lib/auth';
 import type { CashAccount, Handover } from '@/lib/types';
-import { AnimatedNumber, Badge, Btn, GlassCard, Modal, MoneyInput, Skeleton, TextInput, Toast, useToast } from '@/components/ui';
+import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, TextInput, Toast, useToast } from '@/components/ui';
 
 const ACCOUNT_LABEL: Record<CashAccount, string> = {
   utama: 'Kas Utama',
@@ -41,49 +44,6 @@ function isCancelled(h: Handover): boolean {
   return (h.catatan ?? '').startsWith(CANCEL_MARKER);
 }
 
-function toLocalInput(d: Date): string {
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-async function compressImage(file: File): Promise<string> {
-  const bitmap = await createImageBitmap(file);
-  const maxSide = 1600;
-  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height));
-  const w = Math.max(1, Math.round(bitmap.width * scale));
-  const h = Math.max(1, Math.round(bitmap.height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw new Error('Canvas tidak tersedia di browser ini');
-  ctx.drawImage(bitmap, 0, 0, w, h);
-  return canvas.toDataURL('image/jpeg', 0.8);
-}
-
-async function saveProofPhoto(txId: string, dataUrl: string, createdBy: string): Promise<void> {
-  await addRecord('receiptImages', {
-    id: newId('proof'),
-    idempotencyKey: `proof_${txId}`,
-    receiptId: txId,
-    dataUrl,
-    mime: 'image/jpeg',
-    sizeBytes: Math.round(dataUrl.length * 0.75),
-    createdBy,
-    createdAt: new Date().toISOString(),
-    isDemo: false,
-  });
-}
-
-interface PendingHandover {
-  amount: number;
-  fromAccount: CashAccount;
-  penerima: string;
-  catatan: string;
-  tanggal: string;
-  buktiDataUrl: string | null;
-}
-
 export default function BosPage() {
   const [balances, setBalances] = useState<Balances | null>(null);
   const [handovers, setHandovers] = useState<Handover[]>([]);
@@ -94,19 +54,6 @@ export default function BosPage() {
   // BOS-ONLY: halaman penyerahan + saldo toko. Staff yang mau menyerahkan
   // uang memakai kategori "Pengambilan oleh bos" di /ambil (tetap berfungsi).
   const [isBoss, setIsBoss] = useState(false);
-
-  const [formOpen, setFormOpen] = useState(false);
-  const [amount, setAmount] = useState(0);
-  const [fromAccount, setFromAccount] = useState<CashAccount>('utama');
-  const [penerima, setPenerima] = useState('Bos TJ');
-  const [catatan, setCatatan] = useState('');
-  const [tanggal, setTanggal] = useState(() => toLocalInput(new Date()));
-  const [buktiDataUrl, setBuktiDataUrl] = useState<string | null>(null);
-  const [buktiName, setBuktiName] = useState('');
-  const [pending, setPending] = useState<PendingHandover | null>(null);
-  const [saving, setSaving] = useState(false);
-  const savingRef = useRef(false);
-  const fileRef = useRef<HTMLInputElement>(null);
 
   const [cancelTarget, setCancelTarget] = useState<Handover | null>(null);
   const [cancelReason, setCancelReason] = useState('');
@@ -155,109 +102,6 @@ export default function BosPage() {
   const totalDibatalkan = handovers
     .filter((h) => isCancelled(h))
     .reduce((sum, h) => sum + h.amount, 0);
-
-  const onFileChange = async (file: File | undefined) => {
-    if (!file) return;
-    if (!ALLOWED_IMAGE_MIME.includes(file.type as (typeof ALLOWED_IMAGE_MIME)[number])) {
-      push('Foto harus JPG, PNG, atau WEBP', 'error');
-      return;
-    }
-    if (file.size > MAX_IMAGE_BYTES) {
-      push('Foto maksimal 10 MB', 'error');
-      return;
-    }
-    try {
-      setBuktiDataUrl(await compressImage(file));
-      setBuktiName(file.name);
-    } catch (e) {
-      push(e instanceof Error ? e.message : 'Gagal memproses foto', 'error');
-    }
-  };
-
-  const openConfirm = () => {
-    if (!amount || amount <= 0) {
-      push('Nominal harus lebih dari Rp0', 'error');
-      return;
-    }
-    if (!penerima.trim()) {
-      push('Nama penerima (bos) wajib diisi', 'error');
-      return;
-    }
-    if (balances && amount > balances[fromAccount]) {
-      push(`Saldo ${ACCOUNT_LABEL[fromAccount]} tidak cukup (${formatIDR(balances[fromAccount])})`, 'error');
-      return;
-    }
-    setPending({
-      amount,
-      fromAccount,
-      penerima: penerima.trim(),
-      catatan: catatan.trim(),
-      tanggal,
-      buktiDataUrl,
-    });
-  };
-
-  const confirmSave = async () => {
-    if (!pending || savingRef.current) return;
-    savingRef.current = true;
-    setSaving(true);
-    try {
-      const txs = await db.cashTransactions.toArray();
-      const current = computeAccountBalances(txs);
-      const built = applyHandover(current, {
-        amount: pending.amount,
-        penerima: pending.penerima,
-        fromAccount: pending.fromAccount,
-        catatan: pending.catatan || undefined,
-      });
-      const now = new Date(pending.tanggal).toISOString();
-      const createdBy = userName || getCurrentUser().nama;
-      const txId = newId('tx');
-      await addRecord('cashTransactions', {
-        ...built,
-        id: txId,
-        idempotencyKey: `tx_ho_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        createdBy,
-        createdAt: now,
-        isDemo: false,
-      });
-      await addRecord('handovers', {
-        id: newId('ho'),
-        idempotencyKey: `ho_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-        amount: pending.amount,
-        fromAccount: pending.fromAccount,
-        penerima: pending.penerima,
-        catatan: pending.catatan || undefined,
-        cashTransactionId: txId,
-        createdBy,
-        createdAt: now,
-        isDemo: false,
-      });
-      await logAudit('handover.create', 'cash_transaction', createdBy, {
-        entitasId: txId,
-        detail: `Penyerahan ke bos ${formatIDR(pending.amount)} dari ${ACCOUNT_LABEL[pending.fromAccount]} ke ${pending.penerima}${pending.catatan ? ` — ${pending.catatan}` : ''}`,
-        before: JSON.stringify({ [pending.fromAccount]: current[pending.fromAccount] }),
-        after: JSON.stringify({ [pending.fromAccount]: current[pending.fromAccount] - pending.amount }),
-      });
-      if (pending.buktiDataUrl) {
-        await saveProofPhoto(txId, pending.buktiDataUrl, createdBy);
-      }
-      push('Penyerahan ke bos berhasil dicatat', 'success');
-      setPending(null);
-      setFormOpen(false);
-      setAmount(0);
-      setCatatan('');
-      setBuktiDataUrl(null);
-      setBuktiName('');
-      if (fileRef.current) fileRef.current.value = '';
-      await load();
-    } catch (e) {
-      push(e instanceof Error ? e.message : 'Gagal menyimpan penyerahan', 'error');
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
-  };
 
   const confirmCancel = async () => {
     if (!cancelTarget || cancelling) return;
@@ -350,10 +194,13 @@ export default function BosPage() {
           </p>
         </header>
         <GlassCard className="hero-card">
-          <p className="row"><ShieldAlert size={20} /> Halaman ini hanya untuk Bos. Staff tidak dapat melihat penyerahan ke bos.</p>
+          <p className="row"><ShieldAlert size={20} /> Hanya bos. Staff tidak dapat melihat penyerahan ke bos.</p>
           <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
             Untuk menyerahkan uang ke bos, gunakan menu Ambil Uang dengan kategori &quot;Pengambilan oleh bos&quot;.
           </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
         </GlassCard>
       </div>
     );
@@ -364,8 +211,8 @@ export default function BosPage() {
       <header>
         <h1 className="page-title">Penyerahan ke Bos</h1>
         <p className="page-sub">
-          Serahkan uang kas ke bos — kas berkurang, penerima tercatat. Sebagian boleh diserahkan,
-          dan penyerahan boleh dilakukan lebih dari satu kali.
+          Pantau penyerahan uang kas ke bos — dicatat oleh staff lewat menu Ambil Uang
+          (kategori &quot;Pengambilan oleh bos&quot;). Bos tidak mencatat penyerahan dari sini.
         </p>
       </header>
 
@@ -401,10 +248,6 @@ export default function BosPage() {
           </p>
         </GlassCard>
       </div>
-
-      <Btn onClick={() => setFormOpen(true)}>
-        <HandCoins size={18} /> SUDAH DIBERIKAN KE BOS
-      </Btn>
 
       <section>
         <h2 className="section-title">Riwayat Penyerahan</h2>
@@ -475,146 +318,6 @@ export default function BosPage() {
           </div>
         )}
       </section>
-
-      <Modal open={formOpen} onClose={() => (saving ? undefined : setFormOpen(false))} title="Penyerahan ke Bos">
-        <div className="stack">
-          <MoneyInput label="Nominal" value={amount} onChange={setAmount} />
-          <label className="field">
-            <span className="field-label">Sumber uang</span>
-            <select
-              className="input"
-              value={fromAccount}
-              onChange={(e) => setFromAccount(e.target.value as CashAccount)}
-            >
-              <option value="utama">Kas Utama ({formatIDR(balances.utama)})</option>
-              <option value="kembalian">Dana Kembalian ({formatIDR(balances.kembalian)})</option>
-              <option value="kecil">Kas Kecil ({formatIDR(balances.kecil)})</option>
-            </select>
-          </label>
-          <TextInput
-            label="Nama penerima (bos)"
-            value={penerima}
-            onChange={(e) => setPenerima(e.target.value)}
-            placeholder="cth. Bos TJ"
-          />
-          <TextInput
-            label="Tanggal & waktu"
-            type="datetime-local"
-            value={tanggal}
-            onChange={(e) => setTanggal(e.target.value)}
-          />
-          <TextInput label="Dicatat oleh (staff)" value={userName} disabled />
-          <TextInput
-            label="Catatan (opsional)"
-            value={catatan}
-            onChange={(e) => setCatatan(e.target.value)}
-            placeholder="cth. Setoran sore"
-          />
-          <label className="field">
-            <span className="field-label">Foto bukti (opsional, maks 10 MB, JPG/PNG/WEBP)</span>
-            <input
-              ref={fileRef}
-              className="input"
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              onChange={(e) => void onFileChange(e.target.files?.[0])}
-            />
-          </label>
-          {buktiDataUrl ? (
-            <div className="row" style={{ gap: 10, alignItems: 'center' }}>
-              <img
-                src={buktiDataUrl}
-                alt="Bukti foto"
-                style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 8 }}
-              />
-              <span className="muted" style={{ fontSize: 13 }}>
-                {buktiName}
-              </span>
-              <Btn
-                variant="ghost"
-                onClick={() => {
-                  setBuktiDataUrl(null);
-                  setBuktiName('');
-                  if (fileRef.current) fileRef.current.value = '';
-                }}
-              >
-                Hapus foto
-              </Btn>
-            </div>
-          ) : null}
-          <p className="muted" style={{ fontSize: 13 }}>
-            Boleh sebagian — tidak harus seluruh saldo. Kas toko berkurang sebesar nominal ini.
-          </p>
-          <div className="row" style={{ justifyContent: 'flex-end' }}>
-            <Btn variant="ghost" onClick={() => setFormOpen(false)} disabled={saving}>
-              Batal
-            </Btn>
-            <Btn
-              onClick={() => {
-                openConfirm();
-                setFormOpen(false);
-              }}
-              disabled={saving || amount <= 0}
-            >
-              <Camera size={16} /> Lanjut ke Konfirmasi
-            </Btn>
-          </div>
-        </div>
-      </Modal>
-
-      <Modal
-        open={pending !== null}
-        onClose={() => (saving ? undefined : setPending(null))}
-        title="Konfirmasi Penyerahan ke Bos"
-      >
-        {pending ? (
-          <div className="stack">
-            <p>
-              Serahkan <b>{formatIDR(pending.amount)}</b> dari{' '}
-              <b>{ACCOUNT_LABEL[pending.fromAccount]}</b> ke <b>{pending.penerima}</b>
-            </p>
-            <p className="muted">
-              Dicatat oleh: {userName}
-              <br />
-              Tanggal: {formatTanggalWaktuWIB(new Date(pending.tanggal).toISOString())} WIB
-              {pending.catatan ? (
-                <>
-                  <br />
-                  Catatan: {pending.catatan}
-                </>
-              ) : null}
-            </p>
-            <p className="muted">
-              Saldo {ACCOUNT_LABEL[pending.fromAccount]} sesudah: {formatIDR(balances[pending.fromAccount] - pending.amount)}
-              <br />
-              Total uang di toko sesudah: {formatIDR(balances.totalToko - pending.amount)}
-              <br />
-              Sudah diserahkan sesudah: {formatIDR(sudahDiserahkan + pending.amount)}
-              {pending.buktiDataUrl ? (
-                <>
-                  <br />
-                  Bukti foto terlampir.
-                </>
-              ) : null}
-            </p>
-            {pending.buktiDataUrl ? (
-              <img
-                src={pending.buktiDataUrl}
-                alt="Bukti foto"
-                style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 8 }}
-              />
-            ) : null}
-            <div className="row" style={{ justifyContent: 'flex-end' }}>
-              <Btn variant="ghost" onClick={() => setPending(null)} disabled={saving}>
-                Batal
-              </Btn>
-              <Btn onClick={() => void confirmSave()} loading={saving}>
-                <HandCoins size={16} /> Ya, Sudah Diberikan
-              </Btn>
-            </div>
-          </div>
-        ) : null}
-      </Modal>
 
       <Modal
         open={cancelTarget !== null}

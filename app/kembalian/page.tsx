@@ -10,7 +10,8 @@
  * ini TIDAK pernah mengurangi kas untuk kembalian pelanggan.
  */
 import { useEffect, useState } from 'react';
-import { ArrowLeftRight, Coins, Info, Wallet } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowLeft, ArrowLeftRight, Coins, Info, ShieldAlert, Wallet } from 'lucide-react';
 import { addRecord, db, logAudit, newId } from '@/lib/db';
 import { applyTransferInternal, computeAccountBalances, computeBalances, type Balances } from '@/lib/ledger';
 import { formatIDR, formatTanggalWaktuWIB } from '@/lib/format';
@@ -174,6 +175,30 @@ export default function KembalianPage() {
         <h1 className="page-title">Dana Kembalian</h1>
         <Skeleton className="hero-card" />
         <p className="muted">Memuat dana kembalian…</p>
+      </div>
+    );
+  }
+
+  // BOS monitoring-only (rombak 6 Des 2026): bos TIDAK melakukan
+  // operasional — tidak memindah dana kembalian. Saldo dana kembalian
+  // dipantau lewat dashboard, /kas, dan /laporan.
+  if (isBoss) {
+    return (
+      <div className="stack">
+        <header>
+          <h1 className="page-title">Dana Kembalian</h1>
+          <p className="page-sub">Saldo dana kembalian &amp; pindah dana dari/ke kas utama.</p>
+        </header>
+        <GlassCard className="hero-card">
+          <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak memindah dana kembalian.</p>
+          <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>
+            Pindah dana dilakukan oleh staff. Bos memantau saldo lewat dashboard, Kas Toko,
+            dan Laporan.
+          </p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
+        </GlassCard>
       </div>
     );
   }

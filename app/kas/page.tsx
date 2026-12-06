@@ -7,7 +7,8 @@
  * Saldo dihitung dari ledger (computeBalances) — tidak pernah diedit langsung.
  */
 import { useEffect, useState } from 'react';
-import { ArrowDownLeft, ArrowUpRight, Banknote, Coins, HandCoins, Receipt, ShieldAlert, Wallet } from 'lucide-react';
+import Link from 'next/link';
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Banknote, Coins, HandCoins, Receipt, ShieldAlert, Wallet } from 'lucide-react';
 import { db } from '@/lib/db';
 import { computeBalances, type Balances } from '@/lib/ledger';
 import { getCurrentUser } from '@/lib/auth';
@@ -164,7 +165,10 @@ export default function KasPage() {
           <p className="page-sub">Kas utama, dana kembalian, kas kecil, dan riwayat mutasi kas.</p>
         </header>
         <GlassCard className="hero-card">
-          <p className="row"><ShieldAlert size={20} /> Halaman ini hanya untuk Bos. Staff tidak dapat melihat kas toko.</p>
+          <p className="row"><ShieldAlert size={20} /> Hanya bos. Staff tidak dapat melihat kas toko.</p>
+          <Link href="/" className="btn btn-ghost" style={{ marginTop: 12 }}>
+            <ArrowLeft size={17} /> Kembali ke Dashboard
+          </Link>
         </GlassCard>
       </div>
     );
