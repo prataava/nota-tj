@@ -84,6 +84,8 @@ export interface AngkaGateResult {
   totalMismatch: boolean;
   /** Metode tunai tapi uang diterima < total. */
   diterimaKurang: boolean;
+  /** Bukti transfer/QRIS sudah di-upload (true bila tidak butuh bukti). */
+  buktiOk: boolean;
   /** Daftar masalah angka (Bahasa Indonesia, siap tampil di pop-up). */
   issues: string[];
 }
@@ -98,17 +100,35 @@ export interface AngkaGateResult {
  * angka kosong, qty × harga != jumlah, total tidak cocok dengan hitungan
  * item, atau (tunai) uang diterima kurang dari total. Parser tidak pernah
  * memalsukan angka — kosong tetap 0 di sini dan WAJIB diisi staff.
+ *
+ * MODE TOTAL-SAJA (scan foto, tanpa OCR, 6 Des 2026): bila items kosong,
+ * TIDAK ada issue "Belum ada item" dan TIDAK ada cek silang total vs
+ * hitungan item — total diketik manual adalah satu-satunya angka yang
+ * dicek. 0 item + total > 0 LOLOS; 0 item + total 0 tetap diblokir.
+ *
+ * GATE BUKTI: bila opts.butuhBukti (metode transfer/QRIS) dan belum ada
+ * bukti (opts.buktiAda false), Simpan diblokir + buktiOk false.
  */
 export function gateAngkaNota(
   items: ValidatableItem[],
   total: number,
-  opts: { diskon?: number; ongkir?: number; metode?: PaymentMethod; diterima?: number } = {},
+  opts: {
+    diskon?: number;
+    ongkir?: number;
+    metode?: PaymentMethod;
+    diterima?: number;
+    /** Metode transfer/QRIS: bukti wajib di-upload sebelum simpan. */
+    butuhBukti?: boolean;
+    /** true bila foto bukti transfer/QRIS sudah di-upload. */
+    buktiAda?: boolean;
+  } = {},
 ): AngkaGateResult {
   const diskon = opts.diskon ?? 0;
   const ongkir = opts.ongkir ?? 0;
   const issues: string[] = [];
   const emptyRowIds: string[] = [];
   const mismatchRowIds: string[] = [];
+  const hasItems = items.length > 0;
 
   items.forEach((it, idx) => {
     const label = `Baris ${idx + 1}${it.nama.trim() ? ` (${it.nama.trim()})` : ''}`;
@@ -128,14 +148,18 @@ export function gateAngkaNota(
     }
   });
 
-  if (items.length === 0) issues.push('Belum ada item — tambah baris dan isi angkanya.');
   if (total <= 0) issues.push('Total nota masih kosong (Rp 0) — isi totalnya.');
 
-  const cross = crossValidateReceipt(items, total, ongkir, diskon);
-  const totalMismatch = cross.mismatches.some((m) => m.kind === 'total');
-  if (totalMismatch) {
-    const hitungan = items.reduce((a, i) => a + i.jumlah, 0) - diskon + ongkir;
-    issues.push(`Total tertulis ${formatIDR(total)} tidak sama dengan hitungan item ${formatIDR(hitungan)}.`);
+  // Cek silang total vs hitungan item HANYA bila ada item (mode total-saja
+  // tidak punya hitungan item untuk dibandingkan).
+  let totalMismatch = false;
+  if (hasItems) {
+    const cross = crossValidateReceipt(items, total, ongkir, diskon);
+    totalMismatch = cross.mismatches.some((m) => m.kind === 'total');
+    if (totalMismatch) {
+      const hitungan = items.reduce((a, i) => a + i.jumlah, 0) - diskon + ongkir;
+      issues.push(`Total tertulis ${formatIDR(total)} tidak sama dengan hitungan item ${formatIDR(hitungan)}.`);
+    }
   }
 
   const diterimaKurang = opts.metode === 'tunai' && (opts.diterima ?? 0) < total;
@@ -143,14 +167,19 @@ export function gateAngkaNota(
     issues.push(`Uang diterima ${formatIDR(opts.diterima ?? 0)} kurang dari total ${formatIDR(total)}.`);
   }
 
+  const buktiOk = !(opts.butuhBukti ?? false) || !!opts.buktiAda;
+  if (!buktiOk) {
+    issues.push('Wajib upload bukti transfer/QRIS yang jelas sebelum simpan.');
+  }
+
   const numbersOk =
-    items.length > 0 &&
     total > 0 &&
     emptyRowIds.length === 0 &&
     mismatchRowIds.length === 0 &&
     !totalMismatch &&
-    !diterimaKurang;
-  return { numbersOk, emptyRowIds, mismatchRowIds, totalMismatch, diterimaKurang, issues };
+    !diterimaKurang &&
+    buktiOk;
+  return { numbersOk, emptyRowIds, mismatchRowIds, totalMismatch, diterimaKurang, buktiOk, issues };
 }
 
 /** Helper: bangun ReceiptItem dari angka mentah (dipakai seed & test). */

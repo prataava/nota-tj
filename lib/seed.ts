@@ -15,7 +15,9 @@
  *
  * Nota TASIK JAYA (foto asli di public/demo/tasik-jaya.jpg) adalah ARSIP SCAN
  * CONTOH — TIDAK masuk ledger skenario di atas (tidak ada transaksi kas
- * untuknya). Baris 1 ("Cangkir SET", varian warna belum pasti) ber-flag
+ * untuknya). Angka-angkanya (40×111.000 dst, total Rp10.290.000) adalah HASIL
+ * KETIK MANUAL dari foto, BUKAN hasil OCR — alur scan baru tidak memakai OCR.
+ * Baris 1 ("Cangkir SET", varian warna belum pasti) ber-flag
  * lowConfidence + catatan, JANGAN ditebak sebagai fakta.
  */
 import { addRecord, db, newId } from './db';
@@ -290,22 +292,35 @@ export function verifyDemoBalances() {
 }
 
 /**
- * Masukkan data demo ke IndexedDB (idempotent — lewati bila sudah ada).
- * Sekalian menandai mode demo: settings demoMode = '1', yang mengaktifkan
- * PIN default demo (lihat verifyBossPin di lib/auth.ts). Tanpa penanda ini
- * PIN default DITOLAK — jadi demoMode HANYA ada bila demo benar-benar
- * di-seed. Catatan: bila demoSeeded sudah '1' (pernah di-seed sebelum
- * penanda ini ada), seedDemo() mengembalikan false tanpa menulis demoMode;
- * instalasi demo lama seperti itu memperlakukan PIN default sebagai
- * ditolak sampai bos mengatur PIN sendiri di Pengaturan.
+ * Masukkan data demo ke IndexedDB — HANYA bila user sengaja menyalakan
+ * Mode Demo dari Pengaturan (OPT-IN, perintah user 14:11 WIB 6 Des 2026:
+ * "dan bukan demo" — aplikasi default REAL dan kosong; kunjungan pertama
+ * TIDAK BOLEH otomatis men-seed demo).
+ *
+ * Idempotent: bila baris demo sudah ada, kembalikan false (jangan
+ * gandakan). Bila belum ada baris demo — termasuk instalasi yang dulu
+ * sengaja menghapus demo — seed lagi dari nol (flag basi dibersihkan dulu).
+ *
+ * Menandai mode demo: settings demoMode = '1', yang mengaktifkan PIN
+ * default demo (lihat verifyBossPin di lib/auth.ts). Tanpa penanda ini PIN
+ * default DITOLAK — jadi demoMode HANYA ada bila demo benar-benar di-seed.
  */
 export async function seedDemo(): Promise<boolean> {
-  const already = await db.settings.get('demoSeeded');
-  if (already?.value === '1') return false;
+  const txDemo = await db.cashTransactions.filter((t) => t.isDemo === true).count();
+  const rcDemo = await db.receipts.filter((r) => r.isDemo === true).count();
+  if (txDemo > 0 || rcDemo > 0) return false; // demo sudah aktif
+  // Bersihkan flag basi (instalasi rusak pra-FIX-DEMO / demo lama yang
+  // dihapus) agar seed bersih.
+  await db.settings.delete('demoSeeded').catch(() => undefined);
+  await db.settings.delete('demoMode').catch(() => undefined);
   const d = buildDemoSeed();
   await db.transaction(
     'rw',
-    [db.users, db.stores, db.receipts, db.receiptImages, db.cashTransactions, db.cashTransfers, db.handovers, db.auditLogs, db.settings],
+    // WAJIB sertakan syncQueue: addRecord() membuka sub-transaksi atas
+    // [tabel, syncQueue] untuk mengantrekan sync — Dexie menolak
+    // sub-transaksi yang menyentuh tabel di luar transaksi induk
+    // (SubTransactionError) dan seed lama menelan error itu diam-diam.
+    [db.users, db.stores, db.receipts, db.receiptImages, db.cashTransactions, db.cashTransfers, db.handovers, db.auditLogs, db.settings, db.syncQueue],
     async () => {
       for (const u of d.users) await addRecord('users', u).catch(() => undefined);
       await addRecord('stores', d.store).catch(() => undefined);
@@ -319,6 +334,26 @@ export async function seedDemo(): Promise<boolean> {
       await db.settings.put({ key: 'demoMode', value: '1' });
     },
   );
+  return true;
+}
+
+/**
+ * Bersihkan flag demo basi dari instalasi rusak pra-FIX-DEMO: kedua flag
+ * demoSeeded/demoMode '1' TAPI 0 baris demo (seed lama gagal diam-diam
+ * karena SubTransactionError syncQueue). Dipanggil AppShell saat mount
+ * (murah, tanpa gate) agar instalasi lama kembali ke mode real yang
+ * bersih. Instalasi demo yang sah (ada baris demo) dan instalasi yang
+ * sengaja menghapus demo (demoMode sudah tidak ada) TIDAK disentuh.
+ */
+export async function cleanupBrokenDemoFlags(): Promise<boolean> {
+  const seeded = (await db.settings.get('demoSeeded'))?.value;
+  const mode = (await db.settings.get('demoMode'))?.value;
+  if (seeded !== '1' || mode !== '1') return false;
+  const txDemo = await db.cashTransactions.filter((t) => t.isDemo === true).count();
+  const rcDemo = await db.receipts.filter((r) => r.isDemo === true).count();
+  if (txDemo > 0 || rcDemo > 0) return false;
+  await db.settings.delete('demoSeeded');
+  await db.settings.delete('demoMode');
   return true;
 }
 

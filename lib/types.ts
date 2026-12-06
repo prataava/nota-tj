@@ -74,6 +74,9 @@ export interface Receipt extends BaseRecord {
   staffFotoUrl?: string;
   /** Lampiran foto asli nota (id ReceiptImage). */
   imageId?: string;
+  /** Lampiran foto bukti transfer/QRIS (id ReceiptImage kedua) — wajib
+   * diisi bila metode transfer/qris; kosong untuk tunai. */
+  buktiImageId?: string;
   /** Verifikasi bos — lapisan kedua, TIDAK mengubah ledger. */
   verificationStatus: VerificationStatus;
   verifiedBy?: string;
