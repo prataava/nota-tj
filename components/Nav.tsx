@@ -2,7 +2,13 @@
 /**
  * components/Nav.tsx — sidebar desktop + bottom nav mobile, role-aware.
  *
- * - STAFF tidak melihat menu Laporan (dan Kelola Staff di Pengaturan).
+ * - BOS (monitoring-only, rombak 6 Des 2026): HANYA halaman pemantauan —
+ *   Dashboard, Semua Nota, Kas Toko, Penyerahan ke Bos, Laporan,
+ *   Aktivitas, Pengaturan. TIDAK ADA menu operasional (Scan / Penjualan /
+ *   Dana Kembalian / Ambil Uang / Pengeluaran) untuk bos.
+ * - STAFF: HANYA halaman operasional + nota sendiri — Dashboard, Scan
+ *   Nota, Semua Nota, Penjualan, Dana Kembalian, Ambil Uang, Pengeluaran,
+ *   Aktivitas, Pengaturan. TIDAK ADA Kas Toko / Penyerahan ke Bos / Laporan.
  * - TIDAK ADA tombol bos yang terlihat di dashboard staff.
  * - Bos masuk lewat shortcut tersembunyi: ketuk logo 3x -> PIN pad.
  *   Hook-nya: prop onLogoTripleTap (diimplementasikan agen builder auth).
@@ -25,6 +31,7 @@ import {
   Store,
   Wallet,
 } from 'lucide-react';
+import { isTripleTap, recordTap } from '@/lib/tripleTap';
 import type { Role } from '@/lib/types';
 
 export interface NavItem {
@@ -36,14 +43,14 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   { href: '/', label: 'Dashboard', icon: LayoutDashboard, roles: ['BOS', 'STAFF'] },
-  { href: '/scan', label: 'Scan Nota', icon: ScanLine, roles: ['BOS', 'STAFF'] },
+  { href: '/scan', label: 'Scan Nota', icon: ScanLine, roles: ['STAFF'] },
   { href: '/nota', label: 'Semua Nota', icon: Receipt, roles: ['BOS', 'STAFF'] },
-  { href: '/penjualan', label: 'Penjualan', icon: ShoppingCart, roles: ['BOS', 'STAFF'] },
+  { href: '/penjualan', label: 'Penjualan', icon: ShoppingCart, roles: ['STAFF'] },
   { href: '/kas', label: 'Kas Toko', icon: Wallet, roles: ['BOS'] },
-  { href: '/kembalian', label: 'Dana Kembalian', icon: Coins, roles: ['BOS', 'STAFF'] },
-  { href: '/ambil', label: 'Ambil Uang', icon: Banknote, roles: ['BOS', 'STAFF'] },
+  { href: '/kembalian', label: 'Dana Kembalian', icon: Coins, roles: ['STAFF'] },
+  { href: '/ambil', label: 'Ambil Uang', icon: Banknote, roles: ['STAFF'] },
   { href: '/bos', label: 'Penyerahan ke Bos', icon: HandCoins, roles: ['BOS'] },
-  { href: '/pengeluaran', label: 'Pengeluaran', icon: FileText, roles: ['BOS', 'STAFF'] },
+  { href: '/pengeluaran', label: 'Pengeluaran', icon: FileText, roles: ['STAFF'] },
   { href: '/laporan', label: 'Laporan', icon: BarChart3, roles: ['BOS'] },
   { href: '/aktivitas', label: 'Aktivitas', icon: Activity, roles: ['BOS', 'STAFF'] },
   { href: '/pengaturan', label: 'Pengaturan', icon: Settings, roles: ['BOS', 'STAFF'] },
@@ -64,9 +71,9 @@ export function Nav({
   const bottomItems = items.filter((i) => BOTTOM_NAV_HREFS.includes(i.href));
 
   const handleLogoClick = () => {
-    const now = Date.now();
-    tapsRef.current = [...tapsRef.current.filter((t) => now - t < 1500), now];
-    if (tapsRef.current.length >= 3) {
+    // Jendela 2500 ms (lib/tripleTap): ketukan tempo normal tetap terhitung.
+    tapsRef.current = recordTap(tapsRef.current, Date.now());
+    if (isTripleTap(tapsRef.current)) {
       tapsRef.current = [];
       onLogoTripleTap?.();
     }
