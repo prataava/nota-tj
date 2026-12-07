@@ -6,8 +6,8 @@
  * 'nota-tj:bos-pin-request' dari AppShell — atau ketuk 3x judul di dashboard).
  * - Tombol angka 0-9, PIN 4-6 digit, tombol Masuk aktif bila >= 4 digit.
  * - Verifikasi via verifyBossPin() di lib/auth.ts (hash SHA-256 bersalt;
- *   PIN demo hanya bila mode demo di-arm — settings demoMode === '1',
- *   lihat lib/auth.ts).
+ *   TIDAK ADA PIN default — instalasi baru wajib atur PIN lewat
+ *   "Atur PIN Bos (Pertama Kali)" di Pengaturan, lihat lib/auth.ts).
  * - PIN salah -> pesan error + hitung percobaan; kunci 30 detik setelah
  *   5 gagal — dicatat di IndexedDB settings (key 'pinLockout', via
  *   lib/auth.ts), BUKAN localStorage, supaya hapus localStorage saja tidak

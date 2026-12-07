@@ -1,5 +1,4 @@
 import { expect, test, type Page } from '@playwright/test';
-import { buildDemoSeed } from '../../lib/seed';
 
 // Audit viewport + peran di PRODUCTION BUILD (bukan dev).
 // Dijalankan terhadap server prod di PROD_URL (default http://localhost:3301,
@@ -7,6 +6,12 @@ import { buildDemoSeed } from '../../lib/seed';
 // — dev server menimpa artefak .next build produksi.
 // 3 viewport × 2 peran × semua rute: overflow horizontal, console error,
 // pageerror, guard peran, dan tombol operasional bos yang terlarang.
+//
+// Ditulis ulang ke DATA REAL 7 Des 2026 — mode demo + PIN default 1234
+// dihapus sepenuhnya, tidak ada lagi lib/seed. Data: 4 penjualan tunai
+// real @ Rp 240.000 → total toko Rp 960.000, semua
+// 'belum_diverifikasi'; PIN bos 5678 diatur lewat UI "Atur PIN Bos
+// (Pertama Kali)" karena TIDAK ADA PIN default.
 
 const PROD = process.env.PROD_URL ?? 'http://localhost:3301';
 const VIEWPORTS = [
@@ -17,47 +22,113 @@ const VIEWPORTS = [
 
 const STAFF_ROUTES = ['/', '/scan', '/nota', '/aktivitas', '/pengaturan', '/penjualan', '/ambil', '/pengeluaran', '/kembalian'];
 const STAFF_GUARDED = ['/kas', '/laporan', '/bos'];
-const BOSS_ROUTES = ['/', '/kas', '/laporan', '/bos', '/nota', '/nota/demo-r1', '/aktivitas', '/pengaturan'];
+const BOSS_ROUTES = ['/', '/kas', '/laporan', '/bos', '/nota', '/nota/r-real-1', '/aktivitas', '/pengaturan'];
 const BOSS_GUARDED = ['/scan', '/penjualan', '/ambil', '/pengeluaran', '/kembalian'];
 
-async function enableDemo(page: Page): Promise<void> {
-  await page.goto(`${PROD}/`);
-  await expect(page.getByRole('heading', { name: 'Nota TJ' })).toBeVisible();
-  await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible();
-  const seed = buildDemoSeed();
-  await page.evaluate(async (d) => {
+const STAFF_ID = 'staff-andi';
+const BOSS_PIN = '5678';
+
+/** Tulis record langsung ke IndexedDB `notatj` (DB sudah dibuka aplikasi). */
+async function seedDb(page: Page, tables: Record<string, Record<string, unknown>[]>) {
+  await page.waitForFunction(
+    async () => {
+      const dbs = await indexedDB.databases();
+      return dbs.some((d) => d.name === 'notatj');
+    },
+    undefined,
+    { timeout: 15_000 },
+  );
+  await page.evaluate(async (data) => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open('notatj');
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error);
     });
-    const putAll = (store: string, rows: unknown[]) =>
-      new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(store, 'readwrite');
-        const os = tx.objectStore(store);
-        for (const row of rows) os.put(row as never);
-        tx.oncomplete = () => resolve();
-        tx.onerror = () => reject(tx.error);
-      });
-    await putAll('users', d.users);
-    await putAll('stores', [d.store]);
-    await putAll('receipts', d.receipts);
-    await putAll('receiptImages', d.receiptImages);
-    await putAll('cashTransactions', d.cashTransactions);
-    await putAll('cashTransfers', d.cashTransfers);
-    await putAll('handovers', d.handovers);
-    await putAll('auditLogs', d.auditLogs);
-    await putAll('settings', [
-      { key: 'demoSeeded', value: '1' },
-      { key: 'demoMode', value: '1' },
-    ]);
-    db.close();
-  }, seed);
-  await page.reload();
-  await expect(page.getByText('Data demo aktif')).toBeVisible({ timeout: 10_000 });
+    try {
+      for (const [table, rows] of Object.entries(data)) {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction(table, 'readwrite');
+          const store = tx.objectStore(table);
+          for (const row of rows) store.put(row);
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      }
+    } finally {
+      db.close();
+    }
+  }, tables);
 }
 
-async function enterBossMode(page: Page): Promise<void> {
+/**
+ * Seed 4 penjualan TUNAI real (nota + transaksi ledger, persis seperti
+ * yang ditulis alur scan): masing-masing Rp 240.000, diterima Rp 240.000,
+ * tanggal hari ini supaya masuk agregat harian. Total toko Rp 960.000,
+ * 4 nota 'belum_diverifikasi' untuk antrian verifikasi bos.
+ */
+async function seedDataReal(page: Page): Promise<void> {
+  await page.goto(`${PROD}/`);
+  await expect(page.getByRole('heading', { name: 'Nota TJ' })).toBeVisible();
+  await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible();
+  const receipts: Record<string, unknown>[] = [];
+  const txs: Record<string, unknown>[] = [];
+  for (let i = 1; i <= 4; i++) {
+    const iso = new Date(Date.now() - (4 - i) * 60_000).toISOString();
+    receipts.push({
+      id: `r-real-${i}`,
+      idempotencyKey: `k_r_real_${i}`,
+      nomor: `TJ-REAL-000${i}`,
+      tanggal: iso,
+      items: [{ id: `i${i}`, nama: 'Kursi Lipat', qty: 2, hargaSatuan: 120000, jumlah: 240000 }],
+      ongkir: 0,
+      total: 240000,
+      metode: 'tunai',
+      diterima: 240000,
+      kembalian: 0,
+      status: 'lunas',
+      sumber: 'manual',
+      staffId: STAFF_ID,
+      staffNama: 'Andi Rahman',
+      verificationStatus: 'belum_diverifikasi',
+      createdBy: STAFF_ID,
+      createdAt: iso,
+      isDemo: false,
+    });
+    txs.push({
+      id: `tx-real-${i}`,
+      idempotencyKey: `k_tx_real_${i}`,
+      type: 'sale',
+      account: 'utama',
+      amount: 240000,
+      saleTotal: 240000,
+      received: 240000,
+      changeGiven: 0,
+      method: 'tunai',
+      relatedReceiptId: `r-real-${i}`,
+      relatedReceiptNumber: `TJ-REAL-000${i}`,
+      createdBy: STAFF_ID,
+      createdAt: iso,
+      isDemo: false,
+    });
+  }
+  await seedDb(page, { receipts, cashTransactions: txs });
+  await page.reload();
+  await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
+}
+
+/** Atur PIN bos pertama kali lewat UI Pengaturan (tidak ada PIN default). */
+async function aturPinPertamaKali(page: Page, pin: string): Promise<void> {
+  await page.goto(`${PROD}/pengaturan`);
+  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
+  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toBeVisible({ timeout: 15_000 });
+  await page.getByLabel('PIN baru', { exact: true }).fill(pin);
+  await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill(pin);
+  await page.getByRole('button', { name: 'Atur PIN Bos' }).click();
+  await expect(page.getByText('PIN bos diatur')).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
+}
+
+async function enterBossMode(page: Page, pin: string): Promise<void> {
   await page.goto(`${PROD}/`);
   const title = page.getByRole('heading', { name: 'Nota TJ' });
   await expect(title).toBeVisible();
@@ -65,7 +136,7 @@ async function enterBossMode(page: Page): Promise<void> {
   await title.click();
   await title.click();
   await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
-  for (const d of ['1', '2', '3', '4']) {
+  for (const d of pin.split('')) {
     await page.getByRole('button', { name: `Angka ${d}` }).click();
   }
   await page.getByRole('button', { name: 'Masuk' }).click();
@@ -117,14 +188,19 @@ for (const vp of VIEWPORTS) {
       expect(ctx.errors, `error di staff ${vp.nama}: ${ctx.errors.join(' | ')}`).toEqual([]);
     });
 
-    test('bos demo mode: monitoring-only, tanpa tombol operasional/error/overflow', async ({ page }) => {
+    test('bos mode real: monitoring-only, tanpa tombol operasional/error/overflow', async ({ page }) => {
       test.setTimeout(180_000);
       const ctx: AuditCtx = { errors: [] };
       armErrorTrap(page, ctx);
-      await enableDemo(page);
-      await enterBossMode(page);
-      // Dashboard bos: angka demo + antrian, tanpa tombol operasional.
-      await expect(page.getByText('Rp 960.000')).toBeVisible();
+      await seedDataReal(page);
+      await aturPinPertamaKali(page, BOSS_PIN);
+      await enterBossMode(page, BOSS_PIN);
+      // Dashboard bos: angka real + antrian, tanpa tombol operasional.
+      // Hero di-scope ke .hero-value: 'Rp 960.000' muncul di 7 tempat
+      // (hero + subtotal harian + Kas Utama + Tunai hari ini + performa
+      // staff, …) karena semua nota bertanggal hari ini → getByText
+      // strict-mode violation. Pola yang sama dengan integrasi.spec.ts.
+      await expect(page.locator('.hero-value').first()).toContainText('Rp 960.000', { timeout: 10_000 });
       await expect(page.getByText('Aksi Cepat')).toHaveCount(0);
       await expect(page.getByText('SUDAH DIBERIKAN KE BOS')).toHaveCount(0);
       await assertNoOverflow(page, '/');
@@ -134,8 +210,8 @@ for (const vp of VIEWPORTS) {
         await expect(page.locator('main .stack, main').first()).toBeVisible({ timeout: 15_000 });
         await assertNoOverflow(page, route);
       }
-      // Detail nota demo: tombol WA + kartu bukti (bukan hanya tombol).
-      await page.goto(`${PROD}/nota/demo-r1`);
+      // Detail nota real: tombol WA + kartu bukti (bukan hanya tombol).
+      await page.goto(`${PROD}/nota/r-real-1`);
       await expect(page.getByTestId('wa-share-button')).toBeVisible();
       // /bos: riwayat saja, tanpa form pencatatan penyerahan.
       await page.goto(`${PROD}/bos`);

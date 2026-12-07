@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { crossValidateReceipt } from '../validate';
-import { buildDemoSeed } from '../seed';
+import type { ReceiptItem } from '../types';
 import { parseRupiah } from '../format';
 
 /**
@@ -48,15 +48,19 @@ describe('crossValidateReceipt — TASIK JAYA', () => {
     expect(r.mismatches).toHaveLength(0);
   });
 
-  it('data seed TASIK JAYA lolos validasi silang', () => {
-    const { receipts } = buildDemoSeed();
-    const tasik = receipts.find((r) => r.nomor === 'TJ-20261203-0001');
-    expect(tasik).toBeDefined();
-    const r = crossValidateReceipt(tasik!.items, tasik!.total, tasik!.ongkir ?? 0);
+  it('nota TASIK JAYA lolos validasi silang', () => {
+    // Nota arsip TASIK JAYA (foto asli public/demo/tasik-jaya.jpg) —
+    // dibangun langsung di sini, bukan dari seed demo (sudah dihapus).
+    const tasikItems: ReceiptItem[] = toItems(TASIK_DOTTED).map((it, i) =>
+      i === 0
+        ? { ...it, lowConfidence: true, catatan: 'varian warna belum pasti — perlu dikoreksi' }
+        : it,
+    );
+    const r = crossValidateReceipt(tasikItems, parseRupiah(TASIK_DOTTED.total), 0);
     expect(r.valid).toBe(true);
     // Baris 1 tetap ber-flag lowConfidence (varian warna belum pasti)
-    const firstItem = tasik!.items[0];
-    if (!firstItem) throw new Error('seed TASIK JAYA harus punya minimal 1 item');
+    const firstItem = tasikItems[0];
+    if (!firstItem) throw new Error('nota TASIK JAYA harus punya minimal 1 item');
     expect(firstItem.lowConfidence).toBe(true);
     expect(firstItem.catatan).toContain('varian warna belum pasti');
   });

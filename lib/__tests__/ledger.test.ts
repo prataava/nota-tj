@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { computeBalances, applyExpense, applyHandover, applySale, applyTransferInternal, nextReceiptNumber } from '../ledger';
-import { buildDemoSeed, DEMO_EXPECTED, verifyDemoBalances } from '../seed';
+import { SCENARIO_EXPECTED, buildScenarioTxs, verifyScenarioBalances } from './fixtures';
 import { buildActivityFeed } from '../reports';
 import type { CashTransaction } from '../types';
 
@@ -17,41 +17,40 @@ function tx(partial: Partial<CashTransaction> & { type: CashTransaction['type'] 
   } as CashTransaction;
 }
 
-describe('computeBalances — skenario demo Rp960.000', () => {
+describe('computeBalances — skenario toko Rp960.000', () => {
   it('angka akhir HARUS cocok persis', () => {
-    const b = verifyDemoBalances();
-    expect(b.utama).toBe(DEMO_EXPECTED.utama);
-    expect(b.kembalian).toBe(DEMO_EXPECTED.kembalian);
-    expect(b.kecil).toBe(DEMO_EXPECTED.kecil);
-    expect(b.totalToko).toBe(DEMO_EXPECTED.totalToko);
-    expect(b.totalTunai).toBe(DEMO_EXPECTED.totalTunai);
-    expect(b.totalTransfer).toBe(DEMO_EXPECTED.totalTransfer);
-    expect(b.totalQris).toBe(DEMO_EXPECTED.totalQris);
-    expect(b.totalPengeluaran).toBe(DEMO_EXPECTED.totalPengeluaran);
-    expect(b.totalKeBos).toBe(DEMO_EXPECTED.totalKeBos);
-    expect(b.totalKembalianPelanggan).toBe(DEMO_EXPECTED.totalKembalianPelanggan);
-    expect(b.totalPenjualan).toBe(DEMO_EXPECTED.totalPenjualan);
-    expect(b.jumlahTransaksi).toBe(DEMO_EXPECTED.jumlahTransaksi);
+    const b = verifyScenarioBalances();
+    expect(b.utama).toBe(SCENARIO_EXPECTED.utama);
+    expect(b.kembalian).toBe(SCENARIO_EXPECTED.kembalian);
+    expect(b.kecil).toBe(SCENARIO_EXPECTED.kecil);
+    expect(b.totalToko).toBe(SCENARIO_EXPECTED.totalToko);
+    expect(b.totalTunai).toBe(SCENARIO_EXPECTED.totalTunai);
+    expect(b.totalTransfer).toBe(SCENARIO_EXPECTED.totalTransfer);
+    expect(b.totalQris).toBe(SCENARIO_EXPECTED.totalQris);
+    expect(b.totalPengeluaran).toBe(SCENARIO_EXPECTED.totalPengeluaran);
+    expect(b.totalKeBos).toBe(SCENARIO_EXPECTED.totalKeBos);
+    expect(b.totalKembalianPelanggan).toBe(SCENARIO_EXPECTED.totalKembalianPelanggan);
+    expect(b.totalPenjualan).toBe(SCENARIO_EXPECTED.totalPenjualan);
+    expect(b.jumlahTransaksi).toBe(SCENARIO_EXPECTED.jumlahTransaksi);
     // Invarian
     expect(b.totalToko).toBe(b.utama + b.kembalian + b.kecil);
   });
 
-  it('seed berisi transaksi yang benar', () => {
-    const { cashTransactions } = buildDemoSeed();
+  it('fixture berisi transaksi yang benar', () => {
+    const cashTransactions = buildScenarioTxs();
     expect(cashTransactions).toHaveLength(7);
     expect(cashTransactions.filter((t) => t.type === 'sale')).toHaveLength(3);
-    // FIX: transaksi penjualan demo dibuat staff Andi — createdBy-nya
-    // demo-andi (bukan demo-bos) agar muncul di /aktivitas milik-sendiri.
-    // Nominal/tanggal/jumlah transaksi TIDAK berubah.
+    // Transaksi penjualan dibuat staff Andi — createdBy-nya 'staff-andi'
+    // (bukan 'bos') agar muncul di /aktivitas milik-sendiri.
     const sales = cashTransactions.filter((t) => t.type === 'sale');
-    expect(sales.every((t) => t.createdBy === 'demo-andi')).toBe(true);
-    expect(sales.map((t) => t.relatedReceiptId).sort()).toEqual(['demo-r1', 'demo-r2', 'demo-r3']);
-    // Aksi bos / toko tetap demo-bos.
+    expect(sales.every((t) => t.createdBy === 'staff-andi')).toBe(true);
+    expect(sales.map((t) => t.relatedReceiptId).sort()).toEqual(['r1', 'r2', 'r3']);
+    // Aksi bos / toko tetap 'bos'.
     const nonSales = cashTransactions.filter((t) => t.type !== 'sale');
-    expect(nonSales.every((t) => t.createdBy === 'demo-bos')).toBe(true);
-    // Feed aktivitas staff Andi kini berisi 3 entri penjualan (bukan 0).
+    expect(nonSales.every((t) => t.createdBy === 'bos')).toBe(true);
+    // Feed aktivitas staff Andi berisi 3 entri penjualan (bukan 0).
     const feed = buildActivityFeed(cashTransactions, []);
-    expect(feed.filter((e) => e.createdBy === 'demo-andi')).toHaveLength(3);
+    expect(feed.filter((e) => e.createdBy === 'staff-andi')).toHaveLength(3);
   });
 });
 

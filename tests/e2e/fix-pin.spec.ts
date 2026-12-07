@@ -1,15 +1,15 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// FIX-PIN (6 Des 2026) — verifikasi e2e perbaikan 2 bug live:
-// BUG 1 (KRITIS): "Hapus Data Demo" ikut menghapus PIN bos (PIN 1234
-//   ditolak setelah hapus demo, "Atur PIN Bos (Pertama Kali)" muncul).
-//   Perilaku baru: PIN yang sedang berlaku diabadikan sebagai hash
-//   sebelum flag demo dihapus — PIN tetap berfungsi setelah hapus demo.
-// BUG 1b: status PIN membandingkan NILAI PIN dengan default, bukan
-//   sekadar "ada hash" — PIN 1234 (termasuk yang diabadikan) tampil
-//   "Masih PIN default — segera ganti".
-// BUG 2: ketuk logo 3x membuka dialog PIN dari SEMUA halaman (PinPad
-//   pindah ke AppShell) — bukan hanya Dashboard.
+// PIN bos TANPA mode demo (7 Des 2026) — mode demo + PIN default 1234
+// dihapus sepenuhnya. Yang diuji di sini:
+// (a) Instalasi fresh: TIDAK ADA PIN default — 1234 ditolak; bos wajib
+//     atur PIN lewat "Atur PIN Bos (Pertama Kali)"; PIN yang diatur
+//     tetap berlaku setelah reload; status "PIN bos sudah diatur".
+// (b) Ubah PIN (bos): PIN lama mati, PIN baru jalan.
+// (c) Ketuk logo 3x membuka dialog PIN dari Dashboard, Pengaturan, /bos.
+//
+// Skenario lama "(a)/(b) PIN tetap jalan setelah Hapus Data Demo" DIHAPUS:
+// tidak ada lagi fitur hapus data demo — tidak ada yang perlu diuji di sana.
 //
 // Semua test jalan di profil fresh (IndexedDB kosong) per test.
 
@@ -25,30 +25,8 @@ async function setFirstPin(page: Page, pin: string): Promise<void> {
   await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
 }
 
-/** Nyalakan Mode Demo lewat UI Pengaturan (bisa sebagai staff). */
-async function enableDemoViaUI(page: Page): Promise<void> {
-  await page.goto('/pengaturan');
-  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
-  await expect(page.getByText(/Mode Demo (TIDAK AKTIF|AKTIF)/)).toBeVisible({ timeout: 15_000 });
-  const nyalakan = page.getByRole('button', { name: 'Nyalakan Mode Demo' });
-  await expect(nyalakan).toBeVisible();
-  await nyalakan.click();
-  await page.waitForTimeout(2_000); // seed + reload otomatis (800 ms)
-  await page.goto('/');
-  await expect(page.getByText('Data demo aktif')).toBeVisible({ timeout: 10_000 });
-}
-
-/** Hapus Data Demo lewat UI Pengaturan. */
-async function clearDemoViaUI(page: Page): Promise<void> {
-  await page.goto('/pengaturan');
-  await expect(page.getByText(/Mode Demo AKTIF/)).toBeVisible({ timeout: 15_000 });
-  await page.getByRole('button', { name: 'Hapus Data Demo' }).click();
-  await page.getByRole('button', { name: 'Ya, Hapus Demo' }).click();
-  await page.waitForTimeout(2_000); // hapus + reload otomatis (800 ms)
-}
-
-/** Masuk Mode Bos via ketuk 3x judul "Nota TJ" di dashboard (HP). */
-async function enterBossModeViaTitle(page: Page, pin: string): Promise<void> {
+/** Ketuk 3x judul "Nota TJ" di dashboard lalu masukkan PIN; kembalikan true bila masuk Mode Bos. */
+async function tryBossPinViaTitle(page: Page, pin: string): Promise<boolean> {
   await page.goto('/');
   const title = page.getByRole('heading', { name: 'Nota TJ' });
   await expect(title).toBeVisible();
@@ -60,104 +38,80 @@ async function enterBossModeViaTitle(page: Page, pin: string): Promise<void> {
     await page.getByRole('button', { name: `Angka ${d}` }).click();
   }
   await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
-}
-
-/** Masuk Mode Bos via ketuk 3x logo di sidebar (desktop). */
-async function enterBossModeViaLogo(page: Page, pin: string): Promise<void> {
-  const logo = page.getByRole('button', { name: /ketuk 3x untuk Mode Bos/ });
-  await expect(logo).toBeVisible();
-  await logo.click();
-  await logo.click();
-  await logo.click();
-  await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
-  for (const d of pin.split('')) {
-    await page.getByRole('button', { name: `Angka ${d}` }).click();
+  try {
+    await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
+    return true;
+  } catch {
+    return false;
   }
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
 }
 
-/** Simpan satu nota REAL via alur scan (foto demo + total ketik manual). */
-async function saveRealReceiptViaScan(page: Page): Promise<void> {
-  await page.goto('/scan');
-  const lanjut = page.getByRole('button', { name: 'Lanjut ke Kamera' });
-  await expect(lanjut).toBeDisabled();
-  await page.getByLabel('Nama karyawan').fill('Andi');
-  await lanjut.click();
-  await page.getByRole('button', { name: 'Pakai Foto Demo TASIK JAYA' }).click();
-  await page.getByRole('button', { name: /Lewati/ }).click();
-  await page.getByRole('button', { name: 'Lanjut ke Isi Total' }).click();
-  await expect(page.getByLabel('Total nota')).toBeVisible({ timeout: 30_000 });
-  await page.getByLabel('Total nota').fill('10290000');
-  await page.getByRole('button', { name: 'Cek Lagi Sebelum Simpan' }).click();
-  const dialog = page.getByRole('dialog', { name: /Cek Lagi/ });
-  await expect(dialog).toBeVisible();
-  await dialog.getByTestId('angka-konfirmasi').check();
-  await dialog.getByTestId('simpan-nota').click();
-  await expect(page.getByText(/masuk ke kas/)).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText('Rp 10.290.000')).toBeVisible();
+/** Masuk Mode Bos via ketuk 3x judul "Nota TJ" di dashboard (HP). */
+async function enterBossModeViaTitle(page: Page, pin: string): Promise<void> {
+  const ok = await tryBossPinViaTitle(page, pin);
+  expect(ok).toBe(true);
 }
 
-test.describe('fix-pin — HP 390×844', () => {
+test.describe('pin-bos tanpa demo — HP 390×844', () => {
   test.use({ viewport: { width: 390, height: 844 } });
 
-  test('(a) PIN 5678 → demo → hapus demo → PIN 5678 tetap jalan, data real utuh', async ({ page }) => {
-    test.setTimeout(240_000);
-    await setFirstPin(page, '5678');
-    await saveRealReceiptViaScan(page);
-    await enableDemoViaUI(page);
-    await clearDemoViaUI(page);
-    await page.goto('/');
-    await expect(page.getByText('Data demo aktif')).toHaveCount(0);
-    await expect(page.getByText('Rp 960.000')).toHaveCount(0);
-
-    // PIN lama (1234) harus DITOLAK — PIN 5678 yang berlaku.
-    const title = page.getByRole('heading', { name: 'Nota TJ' });
-    await expect(title).toBeVisible();
-    await title.click();
-    await title.click();
-    await title.click();
-    await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
-    for (const d of '1234') {
-      await page.getByRole('button', { name: `Angka ${d}` }).click();
-    }
-    await page.getByRole('button', { name: 'Masuk' }).click();
-    await expect(page.getByText('PIN salah')).toBeVisible({ timeout: 10_000 });
-
-    // PIN 5678 tetap berfungsi masuk Mode Bos setelah hapus demo.
-    for (const d of '5678') {
-      await page.getByRole('button', { name: `Angka ${d}` }).click();
-    }
-    await page.getByRole('button', { name: 'Masuk' }).click();
-    await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
-    // Data real tidak tersentuh: nota Rp 10.290.000 masih ada (muncul di
-    // banyak tempat dashboard bos — pakai .first() karena strict mode),
-    // demo hilang.
-    await expect(page.getByText('Rp 10.290.000').first()).toBeVisible();
-    await expect(page.getByText('Rp 960.000')).toHaveCount(0);
-  });
-
-  test('(b) PIN default 1234 → demo → hapus demo → PIN 1234 tetap jalan + status jujur', async ({ page }) => {
+  test('(a) fresh: 1234 DITOLAK → atur PIN pertama 5678 → tetap jalan setelah reload', async ({ page }) => {
     test.setTimeout(180_000);
-    await enableDemoViaUI(page);
-    await enterBossModeViaTitle(page, '1234');
-    await clearDemoViaUI(page);
+    // Belum ada PIN: form "Pertama Kali" tampil.
+    await page.goto('/pengaturan');
+    await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toBeVisible({ timeout: 15_000 });
+
+    // PIN 1234 (dulu PIN default demo) HARUS ditolak di instalasi fresh.
+    const ok1234 = await tryBossPinViaTitle(page, '1234');
+    expect(ok1234).toBe(false);
+    await expect(page.getByText('PIN salah')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'Batal' }).click();
+
+    // Atur PIN pertama kali.
+    await setFirstPin(page, '5678');
+
+    // PIN tetap berlaku setelah reload penuh.
+    await page.reload();
+    await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
+    await enterBossModeViaTitle(page, '5678');
+
+    // Status PIN jujur di Pengaturan (sebagai bos): sudah diatur.
+    await page.goto('/pengaturan');
+    await expect(page.getByText('PIN bos sudah diatur')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText('Belum ada PIN bos')).toHaveCount(0);
+    await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
+
+    // Keluar Mode Bos, lalu 1234 tetap ditolak.
     await page.goto('/');
-    await expect(page.getByText('Data demo aktif')).toHaveCount(0);
-    // Keluar Mode Bos dulu agar judul bisa diketuk lagi.
     await page.getByRole('button', { name: 'Keluar Mode Bos' }).click();
     await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
+    const ok1234Again = await tryBossPinViaTitle(page, '1234');
+    expect(ok1234Again).toBe(false);
+  });
 
-    // PIN 1234 tetap berfungsi setelah hapus demo (BUG 1).
-    await enterBossModeViaTitle(page, '1234');
+  test('(b) ubah PIN bos: PIN lama mati, PIN baru jalan', async ({ page }) => {
+    test.setTimeout(180_000);
+    await setFirstPin(page, '5678');
+    await enterBossModeViaTitle(page, '5678');
 
-    // Status PIN jujur: nilainya masih 1234 → "Masih PIN default" (BUG 1b),
-    // dan form "Pertama Kali" tidak muncul (PIN sudah tersimpan).
+    // Ubah PIN lewat Pengaturan (sebagai bos).
     await page.goto('/pengaturan');
-    await expect(page.getByText('Masih PIN default — segera ganti')).toBeVisible({ timeout: 10_000 });
-    await expect(page.getByText('Sudah diubah dari default')).toHaveCount(0);
-    await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
+    await expect(page.getByText('Keamanan — PIN Bos')).toBeVisible({ timeout: 10_000 });
+    await page.getByLabel('PIN lama', { exact: true }).fill('5678');
+    await page.getByLabel('PIN baru', { exact: true }).fill('2468');
+    await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill('2468');
+    await page.getByRole('button', { name: 'Ubah PIN Bos' }).click();
+    await expect(page.getByText('PIN bos berhasil diubah')).toBeVisible({ timeout: 10_000 });
+
+    // Keluar Mode Bos: PIN lama ditolak, PIN baru diterima.
+    await page.goto('/');
+    await page.getByRole('button', { name: 'Keluar Mode Bos' }).click();
+    await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
+    const okLama = await tryBossPinViaTitle(page, '5678');
+    expect(okLama).toBe(false);
+    await expect(page.getByText('PIN salah')).toBeVisible({ timeout: 10_000 });
+    await page.getByRole('button', { name: 'Batal' }).click();
+    await enterBossModeViaTitle(page, '2468');
   });
 });
 

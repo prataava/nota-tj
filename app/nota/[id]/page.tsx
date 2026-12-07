@@ -124,8 +124,10 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       setBuktiImage(buktiId ? (await db.receiptImages.get(buktiId)) ?? null : null);
       const stores = await db.stores.toArray();
       if (stores[0]) {
+        // Nama toko dikunci 'TASIK JAYA' (perintah user 7 Des 2026) —
+        // hanya alamat/telepon yang diambil dari database.
         setStore({
-          nama: stores[0].nama,
+          nama: DEFAULT_STORE.nama,
           alamat: stores[0].alamat,
           telepon: stores[0].telepon,
         });

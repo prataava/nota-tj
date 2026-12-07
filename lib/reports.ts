@@ -17,7 +17,6 @@
  * - Penjualan transfer/qris TIDAK menambah kas fisik (delta total = 0),
  *   tapi tetap masuk total penjualan.
  */
-import { DEMO_EXPECTED } from './seed';
 import { tanggalWIB } from './format';
 import type { AuditLog, CashAccount, CashTransaction, PaymentMethod } from './types';
 
@@ -353,54 +352,4 @@ export function buildActivityFeed(
     return c !== 0 ? c : a.id.localeCompare(b.id);
   });
   return all;
-}
-
-// ---------------------------------------------------------------------------
-// Verifikasi angka demo (skenario Rp960.000, 6 Des 2026)
-// ---------------------------------------------------------------------------
-
-export interface DemoCheck {
-  label: string;
-  diharapkan: number;
-  aktual: number;
-  lolos: boolean;
-}
-
-export interface DemoVerification {
-  tanggal: string;
-  checks: DemoCheck[];
-  semuaLolos: boolean;
-  dataDitemukan: boolean;
-}
-
-/**
- * Verifikasi laporan harian 6 Des 2026 terhadap DEMO_EXPECTED dari lib/seed.
- * Dipakai halaman Laporan untuk menampilkan checklist angka demo.
- */
-export function verifyDemoReport(allTxs: CashTransaction[], tanggal = '2026-12-06'): DemoVerification {
-  const demoTxs = allTxs.filter((tx) => tx.isDemo && txDateWIB(tx) === tanggal);
-  // Rekap dihitung HANYA dari transaksi demo agar data produksi di tanggal
-  // yang sama tidak mengacaukan pengecekan skenario demo.
-  const summary = computeReport(demoTxs, { start: tanggal, end: tanggal });
-  const defs: { label: string; diharapkan: number; aktual: number }[] = [
-    { label: 'Total penjualan', diharapkan: DEMO_EXPECTED.totalPenjualan, aktual: summary.totalPenjualan },
-    { label: 'Penjualan tunai', diharapkan: DEMO_EXPECTED.totalTunai, aktual: summary.totalTunai },
-    { label: 'Penjualan transfer', diharapkan: DEMO_EXPECTED.totalTransfer, aktual: summary.totalTransfer },
-    { label: 'Penjualan QRIS', diharapkan: DEMO_EXPECTED.totalQris, aktual: summary.totalQris },
-    { label: 'Pengeluaran', diharapkan: DEMO_EXPECTED.totalPengeluaran, aktual: summary.totalPengeluaran },
-    { label: 'Uang ke bos', diharapkan: DEMO_EXPECTED.totalKeBos, aktual: summary.totalKeBos },
-    { label: 'Kembalian pelanggan', diharapkan: DEMO_EXPECTED.totalKembalianPelanggan, aktual: summary.totalKembalianPelanggan },
-    { label: 'Saldo penutupan (total toko)', diharapkan: DEMO_EXPECTED.totalToko, aktual: summary.saldoPenutupan },
-    { label: 'Kas utama', diharapkan: DEMO_EXPECTED.utama, aktual: summary.saldoPenutupanUtama },
-    { label: 'Dana kembalian', diharapkan: DEMO_EXPECTED.kembalian, aktual: summary.saldoPenutupanKembalian },
-    { label: 'Kas kecil', diharapkan: DEMO_EXPECTED.kecil, aktual: summary.saldoPenutupanKecil },
-    { label: 'Jumlah transaksi', diharapkan: DEMO_EXPECTED.jumlahTransaksi, aktual: summary.jumlahTransaksi },
-  ];
-  const checks: DemoCheck[] = defs.map((d) => ({ ...d, lolos: d.diharapkan === d.aktual }));
-  return {
-    tanggal,
-    checks,
-    semuaLolos: checks.every((c) => c.lolos),
-    dataDitemukan: demoTxs.length > 0,
-  };
 }

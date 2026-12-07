@@ -7,13 +7,10 @@
  *   hex); hash = sha256(salt + ':' + pin). Instalasi lama dengan hash TANPA
  *   salt tetap bisa login sekali lalu OTOMATIS termigrasi ke format bersalt
  *   (lihat verifyBossPin). changePin/setBossPin SELALU menulis format bersalt.
- * - PIN default HANYA ada di mode demo dan berlabel DEMO (lihat DEMO_BOSS_PIN).
- *   Produksi WAJIB ganti PIN lewat Pengaturan (agen builder auth).
- *   Jangan pernah hardcode PIN produksi.
- * - Mode demo di-arm SECARA EKSPLISIT: settings demoMode HARUS '1'
- *   (ditulis seedDemo() saat seeding demo). Bila demoMode tidak diset /
- *   bernilai lain, PIN default DITOLAK — instalasi fresh tanpa demo tidak
- *   pernah bisa dibuka dengan PIN default.
+ * - TIDAK ADA PIN default: bila belum ada hash PIN tersimpan, TIDAK ADA PIN
+ *   yang diterima — instalasi baru WAJIB atur PIN lewat "Atur PIN Bos
+ *   (Pertama Kali)" di Pengaturan sebelum bos bisa masuk. (Mode demo +
+ *   PIN default 1234 dihapus 7 Des 2026.)
  * - Lockout PIN (5 gagal → kunci 30 detik) dicatat di IndexedDB settings
  *   (key pinLockout), BUKAN localStorage — hapus localStorage saja tidak
  *   mereset lockout. JUJUR: ini tetap bukan keamanan server-side; siapa pun
@@ -21,13 +18,13 @@
  *   bukan benteng.
  */
 import { db } from './db';
-import { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
+import { hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
 import type { Role, User } from './types';
 
 // Re-export primitif hash PIN (implementasi di lib/pinHash.ts — dipisah
 // agar lib/db.ts bisa memakainya tanpa import sirkular). Impor yang sudah
 // ada dari '@/lib/auth' tetap berfungsi.
-export { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
+export { hashPinSalted, randomPinSaltHex, sha256Hex } from './pinHash';
 
 const USER_KEY = 'nota-tj:user';
 const THEME_KEY = 'nota-tj:theme';
@@ -42,19 +39,19 @@ function readLocalUser(): User | null {
   }
 }
 
-/** Pengguna aktif saat ini (default: staff demo Andi bila belum ada). */
+/** Pengguna aktif saat ini (default: staff Andi bila belum ada). */
 export function getCurrentUser(): User {
   const u = readLocalUser();
   if (u) return u;
   return {
-    id: 'demo-andi',
-    idempotencyKey: 'demo_user_andi',
+    id: 'staff-andi',
+    idempotencyKey: 'user_staff_andi',
     nama: 'Andi Rahman',
     role: 'STAFF',
     aktif: true,
-    createdBy: 'demo-bos',
+    createdBy: 'bos',
     createdAt: new Date().toISOString(),
-    isDemo: true,
+    isDemo: false,
   };
 }
 
@@ -84,26 +81,6 @@ export async function getBossPinSalt(): Promise<string | null> {
 }
 
 /**
- * Apakah PIN bos yang sedang berlaku MASIH PIN default 1234? (FIX-PIN,
- * BUG 1b — status di Pengaturan HARUS membandingkan nilai PIN, bukan
- * sekadar "ada hash tersimpan".)
- *
- * - Belum ada hash tersimpan: efektif default hanya bila mode demo di-arm
- *   (demoMode === '1') — tanpa itu tidak ada PIN yang berlaku.
- * - Hash tersimpan: bandingkan hash PIN default dengan salt yang sama
- *   (format bersalt; format lama tanpa salt dibandingkan langsung).
- */
-export async function isBossPinDefault(): Promise<boolean> {
-  const stored = await getBossPinHash();
-  if (!stored) {
-    return (await db.settings.get('demoMode'))?.value === '1';
-  }
-  const salt = await getBossPinSalt();
-  if (salt) return (await hashPinSalted(DEMO_BOSS_PIN, salt)) === stored;
-  return (await sha256Hex(DEMO_BOSS_PIN)) === stored;
-}
-
-/**
  * Simpan PIN bos baru — SELALU format bersalt: salt acak baru + hash
  * sha256(salt + ':' + pin). PIN 4-6 digit angka.
  */
@@ -116,40 +93,32 @@ export async function setBossPin(pin: string): Promise<void> {
 }
 
 /**
- * Verifikasi PIN bos. Bila sudah ada PIN tersimpan, hanya PIN itu yang
- * diterima (PIN default ikut mati). Bila BELUM ada PIN tersimpan, PIN
- * default DEMO diterima — HANYA bila mode demo di-arm secara eksplisit
- * (settings demoMode === '1', ditulis seedDemo()).
+ * Verifikasi PIN bos. Hanya PIN yang sudah diatur user (tersimpan sebagai
+ * hash) yang diterima. Bila BELUM ada PIN tersimpan, TIDAK ADA PIN yang
+ * diterima — instalasi baru wajib atur PIN lewat "Atur PIN Bos
+ * (Pertama Kali)" di Pengaturan. Tidak ada PIN default.
  *
  * MIGRASI (V6-2.2): bila salt ADA → cek hash bersalt. Bila salt BELUM ada
  * (instalasi lama, hash tanpa salt) → cek hash lama; bila cocok, login
  * DITERIMA dan PIN langsung di-re-hash ke format bersalt (setBossPin).
  * Kegagalan tulis migrasi tidak menggagalkan login — format lama tetap
  * berlaku sampai migrasi berhasil.
- *
- * KRITIS: syaratnya demoMode === '1' PERSIS. demoMode undefined / '0' /
- * nilai lain → PIN default DITOLAK. Instalasi fresh tanpa demo tidak
- * pernah bisa dibuka dengan PIN default.
  */
 export async function verifyBossPin(pin: string): Promise<boolean> {
   const stored = await getBossPinHash();
-  if (stored) {
-    const salt = await getBossPinSalt();
-    if (salt) {
-      return (await hashPinSalted(pin, salt)) === stored;
-    }
-    // Format lama (hash tanpa salt): cocok → terima + migrasi ke bersalt.
-    if ((await sha256Hex(pin)) !== stored) return false;
-    try {
-      await setBossPin(pin);
-    } catch {
-      // Migrasi gagal: login tetap sah, format lama tetap berlaku.
-    }
-    return true;
+  if (!stored) return false; // belum ada PIN diatur → tidak ada PIN yang berlaku
+  const salt = await getBossPinSalt();
+  if (salt) {
+    return (await hashPinSalted(pin, salt)) === stored;
   }
-  const demoMode = (await db.settings.get('demoMode'))?.value;
-  if (demoMode !== '1') return false; // tanpa demoMode eksplisit = tolak
-  return pin === DEMO_BOSS_PIN;
+  // Format lama (hash tanpa salt): cocok → terima + migrasi ke bersalt.
+  if ((await sha256Hex(pin)) !== stored) return false;
+  try {
+    await setBossPin(pin);
+  } catch {
+    // Migrasi gagal: login tetap sah, format lama tetap berlaku.
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------------------

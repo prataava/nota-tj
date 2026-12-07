@@ -4,7 +4,12 @@
  * Aturan global:
  * - Semua nominal adalah INTEGER rupiah (number, bukan float, bukan string).
  * - Waktu disimpan sebagai ISO UTC (string), ditampilkan Asia/Jakarta via lib/format.
- * - Setiap record punya id unik + idempotencyKey + createdBy + createdAt + isDemo.
+ * - Setiap record punya id unik + idempotencyKey + createdBy + createdAt.
+ * - Field `isDemo` adalah LEGACY (mode demo dihapus 7 Des 2026): opsional,
+ *   TIDAK PERNAH dibaca untuk logika apa pun. Record lama yang masih
+ *   membawa isDemo === true diperlakukan sebagai DATA BIASA — tidak
+ *   disembunyikan, tidak dihapus, tidak dipisah. Ledger menghitung semua
+ *   record tanpa memandang flag ini.
  */
 
 export type Role = 'BOS' | 'STAFF';
@@ -23,8 +28,9 @@ export interface BaseRecord {
   createdBy: string; // user id
   createdAt: string; // ISO UTC
   updatedAt?: string; // ISO UTC
-  /** true = data demo (bisa dihapus massal tanpa menyentuh produksi). */
-  isDemo: boolean;
+  /** LEGACY (mode demo dihapus 7 Des 2026): diabaikan sepenuhnya —
+   * record lama dengan isDemo true tetap dihitung sebagai data biasa. */
+  isDemo?: boolean;
 }
 
 export interface User extends BaseRecord {

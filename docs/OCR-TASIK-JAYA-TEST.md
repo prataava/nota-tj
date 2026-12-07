@@ -28,7 +28,7 @@
 
 Run terbaik (#6): 118 kata, rata-rata confidence kata 67.3, 49 kata ≥90, 39 kata <60.
 
-Catatan sudut putar: foto asli miring ~55° dan teksnya baru rata setelah diputar **+70°** (PIL, berlawanan jarum jam). Di aplikasi, slider putar −180°..+180° mencakup sudut ini; tombol demo TASIK JAYA sudah menyetel putaran 70° + grayscale + sharpen sebagai titik awal.
+Catatan sudut putar: foto asli miring ~55° dan teksnya baru rata setelah diputar **+70°** (PIL, berlawanan jarum jam). Di aplikasi, slider putar −180°..+180° mencakup sudut ini; foto TASIK JAYA memakai putaran 70° + grayscale + sharpen sebagai titik awal.
 
 ## Penilaian per field (run terbaik #6)
 

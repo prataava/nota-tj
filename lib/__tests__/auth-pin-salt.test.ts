@@ -1,7 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  DEMO_BOSS_PIN,
   getBossPinHash,
   getBossPinSalt,
   hashPinSalted,
@@ -10,7 +9,6 @@ import {
   verifyBossPin,
 } from '../auth';
 import { db } from '../db';
-import { seedDemo } from '../seed';
 
 beforeEach(async () => {
   await db.delete();
@@ -69,12 +67,14 @@ describe('V6-2.2 — PIN hash bersalt', () => {
     expect(await getBossPinHash()).toBe(await sha256Hex('9876'));
   });
 
-  it('PIN default demo tetap hanya bila demoMode === "1" (tidak berubah)', async () => {
-    await seedDemo();
-    expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(true);
+  it('TIDAK ADA PIN default: instalasi fresh menolak PIN apa pun sampai PIN diatur', async () => {
+    // Mode demo + PIN default 1234 dihapus 7 Des 2026.
+    expect(await getBossPinHash()).toBeNull();
+    expect(await verifyBossPin('1234')).toBe(false);
+    expect(await verifyBossPin('0000')).toBe(false);
     await setBossPin('2468');
     expect(await verifyBossPin('2468')).toBe(true);
-    expect(await verifyBossPin(DEMO_BOSS_PIN)).toBe(false);
+    expect(await verifyBossPin('1234')).toBe(false);
   });
 
   it('hash bersalt ikut ter-restore dari backup (keputusan FIX2-B tetap berlaku)', async () => {

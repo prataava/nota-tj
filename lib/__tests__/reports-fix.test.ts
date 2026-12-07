@@ -1,38 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { computeReport, verifyDemoReport } from '../reports';
-import { buildDemoSeed, DEMO_EXPECTED } from '../seed';
+import { computeReport } from '../reports';
+import { buildScenarioTxs } from './fixtures';
 import type { CashTransaction } from '../types';
 
-describe('FIX2-C — verifyDemoReport 12 checks', () => {
-  it('checklist lengkap 12/12 dan semuanya lolos pada seed demo', () => {
-    const { cashTransactions } = buildDemoSeed();
-    const v = verifyDemoReport(cashTransactions);
-    expect(v.dataDitemukan).toBe(true);
-    expect(v.checks).toHaveLength(12);
-    expect(v.semuaLolos).toBe(true);
-    const byLabel = new Map(v.checks.map((c) => [c.label, c]));
-    // 3 checks yang dulu hilang:
-    expect(byLabel.get('Penjualan QRIS')).toMatchObject({
-      diharapkan: DEMO_EXPECTED.totalQris,
-      aktual: 0,
-      lolos: true,
-    });
-    expect(byLabel.get('Kas kecil')).toMatchObject({
-      diharapkan: DEMO_EXPECTED.kecil,
-      aktual: 0,
-      lolos: true,
-    });
-    expect(byLabel.get('Jumlah transaksi')).toMatchObject({
-      diharapkan: DEMO_EXPECTED.jumlahTransaksi,
-      aktual: 3,
-      lolos: true,
-    });
-  });
-});
+// NOTE: describe 'verifyDemoReport 12 checks' DIHAPUS bersama mode demo
+// (7 Des 2026) — fungsi verifyDemoReport + checklist angka demo tidak ada
+// lagi. Angka laporan harian tetap diuji lewat computeReport di bawah.
 
 describe('FIX2-C — computeReport: opening di tanggal mulai periode', () => {
   it('laporan harian 6 Des 2026: pembukaan Rp1.000.000, penutupan tetap Rp960.000', () => {
-    const { cashTransactions } = buildDemoSeed();
+    const cashTransactions = buildScenarioTxs();
     const s = computeReport(cashTransactions, { start: '2026-12-06', end: '2026-12-06' });
     expect(s.saldoPembukaan).toBe(1000000);
     expect(s.saldoPembukaanUtama).toBe(1000000);
@@ -56,8 +33,8 @@ describe('FIX2-C — computeReport: opening di tanggal mulai periode', () => {
   });
 
   it('opening SEBELUM periode tetap dihitung sebagai pembukaan (regresi)', () => {
-    const { cashTransactions } = buildDemoSeed();
-    // Periode 7 Des: tidak ada transaksi; semua 7 tx demo jatuh sebelum periode.
+    const cashTransactions = buildScenarioTxs();
+    // Periode 7 Des: tidak ada transaksi; semua 7 tx skenario jatuh sebelum periode.
     const s = computeReport(cashTransactions, { start: '2026-12-07', end: '2026-12-07' });
     expect(s.saldoPembukaan).toBe(960000);
     expect(s.saldoPenutupan).toBe(960000);

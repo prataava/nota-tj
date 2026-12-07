@@ -22,7 +22,7 @@
  *   (pengganti logo di HP — bottom nav tidak punya logo) dan mengirim
  *   event yang sama.
  * - Semua angka dari computeBalances() / agregat yang sama aturannya atas
- *   transaksi nyata (seed demo). TIDAK ADA angka hardcode.
+ *   transaksi nyata. TIDAK ADA angka hardcode.
  * - "Hari ini" dihitung WIB; bila belum ada transaksi hari ini, dipakai
  *   tanggal transaksi terakhir dan labelnya menampilkan tanggal itu.
  */
@@ -56,7 +56,6 @@ import { isTripleTap, recordTap } from '@/lib/tripleTap';
 import { getCurrentUser, setRole } from '@/lib/auth';
 import { formatIDR, formatTanggalWIB, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
 import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, Toast, useToast } from '@/components/ui';
-import { DemoBadge } from '@/components/DemoBadge';
 import type { CashTransaction, Receipt as ReceiptRecord, Role, User } from '@/lib/types';
 
 const ACCOUNT_LABEL: Record<string, string> = {
@@ -377,7 +376,6 @@ export default function DashboardPage() {
   const [txs, setTxs] = useState<CashTransaction[]>([]);
   const [receipts, setReceipts] = useState<ReceiptRecord[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [isDemo, setIsDemo] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const titleTapsRef = useRef<number[]>([]);
@@ -394,22 +392,16 @@ export default function DashboardPage() {
     setUser(getCurrentUser());
     (async () => {
       try {
-        // Mode real adalah default: TIDAK ada seed otomatis di sini.
-        // Demo hanya via opt-in Pengaturan → Mode Demo.
+        // Data selalu real: TIDAK ada seed otomatis di sini.
         const [allTxs, allReceipts, allUsers] = await Promise.all([
           db.cashTransactions.toArray(),
           db.receipts.toArray(),
           db.users.toArray(),
         ]);
-        // FIX-DEMO: JANGAN set demo=true hanya karena count===0 — seed bisa
-        // gagal diam-diam (dulu begitu) dan banner "Data demo aktif" jadi
-        // bohong sementara semua angka Rp 0. Demo = data demo benar ada.
-        const demo = allTxs.some((t) => t.isDemo) || allReceipts.some((r) => r.isDemo);
         setTxs(allTxs);
         setReceipts(allReceipts);
         setUsers(allUsers);
         setBalances(computeBalances(allTxs));
-        setIsDemo(demo);
         // Thumbnail foto asli HANYA untuk nota yang menunggu verifikasi —
         // satu lookup kecil by id (bulkGet), bukan fetch semua gambar.
         const pendingImageIds = allReceipts
@@ -623,7 +615,6 @@ export default function DashboardPage() {
           </p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
-          <DemoBadge isDemo={isDemo} />
           {role === 'BOS' ? (
             <>
               <Badge tone="success">Mode Bos</Badge>
@@ -703,11 +694,6 @@ export default function DashboardPage() {
               Penjualan {dayInfo.label} {formatIDR(dayAgg.totalPenjualan)} ·{' '}
               {dayAgg.jumlahTransaksi} transaksi
             </p>
-            {isDemo ? (
-              <p className="muted" style={{ fontSize: 13 }}>
-                Data demo — skenario Rp960.000.
-              </p>
-            ) : null}
           </GlassCard>
 
           <div className="grid-cards">
@@ -971,11 +957,6 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          {isDemo ? (
-            <p className="muted" style={{ fontSize: 13 }}>
-              Data demo aktif (skenario Rp960.000). Hapus lewat Pengaturan → Hapus Data Demo.
-            </p>
-          ) : null}
         </>
       ) : (
         <>
@@ -1113,15 +1094,9 @@ export default function DashboardPage() {
             </div>
           </section>
 
-          {isDemo ? (
-            <p className="muted" style={{ fontSize: 13 }}>
-              Data demo aktif. Total uang toko hanya terlihat oleh Bos.
-            </p>
-          ) : (
-            <p className="muted" style={{ fontSize: 13 }}>
-              Total uang toko hanya terlihat oleh Bos.
-            </p>
-          )}
+          <p className="muted" style={{ fontSize: 13 }}>
+            Total uang toko hanya terlihat oleh Bos.
+          </p>
         </>
       )}
 

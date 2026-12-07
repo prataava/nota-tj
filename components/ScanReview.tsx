@@ -20,19 +20,21 @@
  *   simpan. Yang menghalangi: angka kosong, qty × harga != jumlah, total
  *   tidak cocok dengan hitungan item, atau (tunai) uang diterima kurang.
  * - MODE TOTAL-SAJA: 0 item BUKAN masalah — total diketik manual lolos
- *   selama total > 0 (+ tunai: diterima cukup; transfer/QRIS: bukti ada).
- * - GATE BUKTI: metode Transfer/QRIS WAJIB upload bukti (foto bukti
- *   transfer/QRIS) sebelum Simpan aktif. Bukti disimpan sebagai
- *   draft.buktiDataUrl (dataUrl JPEG) — halaman scan menyimpannya sebagai
- *   ReceiptImage kedua + Receipt.buktiImageId. Tunai: bukti tidak wajib.
- * - Simpan AKTIF hanya bila semua angka benar DAN bukti (bila wajib) ada
- *   DAN staff mencentang "Angka sudah saya cek dan benar". Centang direset
- *   setiap kali draf berubah, jadi angka yang diedit ulang harus dicek ulang.
+ *   selama total > 0 dan uang cash yang masuk (diterima) cukup.
+ * - TUNAI SAJA (perintah user 7 Des 2026): entri baru SELALU tunai —
+ *   tidak ada pemilih metode bayar, tidak ada transfer/QRIS, tidak ada
+ *   upload bukti transfer/QRIS. Field yang diisi: TOTAL nota + UANG CASH
+ *   YANG MASUK (diterima, default = total). Kembalian = diterima − total,
+ *   auto-hitung dan tampil. Nama toko dikunci 'TASIK JAYA' (bukan field
+ *   editan). Data transfer lama tetap bisa dibaca (tipe PaymentMethod di
+ *   lib/types.ts tidak diubah), hanya entri BARU yang tunai saja.
+ * - Simpan AKTIF hanya bila semua angka benar DAN staff mencentang
+ *   "Angka sudah saya cek dan benar". Centang direset setiap kali draf
+ *   berubah, jadi angka yang diedit ulang harus dicek ulang.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, CheckCircle2, ImagePlus, Pencil, Plus, ScanLine, Trash2, User, X } from 'lucide-react';
-import { Badge, Btn, GlassCard, Modal, TextInput } from './ui';
-import { compressImage } from '@/lib/ocr';
+import { useEffect, useMemo, useState } from 'react';
+import { CheckCircle2, Pencil, Plus, ScanLine, Trash2, User, X } from 'lucide-react';
+import { Badge, Btn, GlassCard, Modal } from './ui';
 import { gateAngkaNota } from '@/lib/validate';
 import { formatAngka, formatIDR, formatTanggalWIB, parseRupiahSafe } from '@/lib/format';
 import type { PaymentMethod } from '@/lib/types';
@@ -47,21 +49,31 @@ export interface ReceiptDraftItem {
   note?: string;
 }
 
+/** Nama toko dikunci — entri baru selalu 'TASIK JAYA', bukan field editan. */
+export const STORE_NAME = 'TASIK JAYA';
+
 export interface ReceiptDraft {
+  /** Nama toko — selalu 'TASIK JAYA' (dikunci, bukan field editan). */
   toko: string;
   tanggalIso: string;
   items: ReceiptDraftItem[];
   diskon: number;
   ongkir: number;
   total: number;
+  /**
+   * Metode bayar — entri BARU selalu 'tunai' (tidak ada pemilih metode di
+   * form ini). Nilai 'transfer'/'qris' hanya bisa datang dari data lama,
+   * bukan dari form. Tipe PaymentMethod di lib/types.ts sengaja TIDAK
+   * diubah supaya catatan transfer lama tetap bisa dibaca.
+   */
   metode: PaymentMethod;
   diterima: number;
   /**
-   * Foto bukti transfer/QRIS (dataUrl JPEG, terkompresi) — WAJIB bila
-   * metode transfer/qris, null/undefined bila tunai atau belum di-upload.
-   * Halaman scan menyimpannya sebagai ReceiptImage kedua dan mengisi
-   * Receipt.buktiImageId. Kontrak untuk agen lain (mis. agen WA): baca
-   * field ini dari draf yang dikirim ke onSave, JANGAN menebak nama lain.
+   * LEGASI — tidak lagi diisi form ini (entri baru tunai saja, tanpa bukti
+   * transfer/QRIS). Field dipertahankan supaya draf lama / halaman scan
+   * (yang masih membaca field ini) tetap lolos tsc; nilainya selalu null
+   * untuk entri baru. Data lama yang terisi tetap disimpan sebagai
+   * ReceiptImage kedua + Receipt.buktiImageId oleh halaman scan.
    */
   buktiDataUrl?: string | null;
 }
@@ -152,78 +164,35 @@ export default function ScanReview({
   /** Konfirmasi sadar staff: "Angka sudah saya cek dan benar". Direset
    * setiap kali draf berubah — angka yang diedit ulang wajib dicek ulang. */
   const [angkaDicek, setAngkaDicek] = useState(false);
-  const [buktiError, setBuktiError] = useState<string | null>(null);
-  const [buktiLoading, setBuktiLoading] = useState(false);
-  const buktiInputRef = useRef<HTMLInputElement>(null);
-  const buktiModalInputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setAngkaDicek(false);
   }, [draft]);
 
   const sumItems = useMemo(() => draft.items.reduce((a, i) => a + i.jumlah, 0), [draft.items]);
   const expectedTotal = sumItems - draft.diskon + draft.ongkir;
-  const butuhBukti = draft.metode === 'transfer' || draft.metode === 'qris';
-  /** Gate ANGKA (FIX-ANGKA) + gate BUKTI: nama tidak pernah menghalangi simpan. */
+  /** Kembalian tunai = uang cash masuk − total (auto-hitung, tampil di form + modal). */
+  const kembalian = draft.diterima - draft.total;
+  /** Gate ANGKA (FIX-ANGKA): nama tidak pernah menghalangi simpan.
+   * Entri baru selalu tunai — tidak ada lagi gate bukti transfer/QRIS. */
   const gate = useMemo(
     () =>
       gateAngkaNota(draft.items, draft.total, {
         diskon: draft.diskon,
         ongkir: draft.ongkir,
-        metode: draft.metode,
+        metode: 'tunai',
         diterima: draft.diterima,
-        butuhBukti,
-        buktiAda: !!draft.buktiDataUrl,
       }),
-    [draft, butuhBukti],
+    [draft],
   );
   const numbersOk = gate.numbersOk;
   const emptyIds = useMemo(() => new Set(gate.emptyRowIds), [gate.emptyRowIds]);
   const mismatchIds = useMemo(() => new Set(gate.mismatchRowIds), [gate.mismatchRowIds]);
   const canSave = numbersOk && angkaDicek;
 
-  /** Total diketik -> uang diterima (tunai) ikut total, supaya staff tidak
+  /** Total diketik -> uang cash yang masuk ikut total, supaya staff tidak
    * perlu mengisi dua angka yang sama untuk pembayaran pas. */
   const setTotal = (n: number) => {
-    setDraft((d) => ({ ...d, total: n, diterima: d.metode === 'tunai' ? n : d.diterima }));
-  };
-
-  const handleBuktiFile = async (file: File | undefined) => {
-    if (!file) return;
-    if (!file.type.startsWith('image/')) {
-      setBuktiError('File bukti harus berupa foto (JPG/PNG/WEBP).');
-      return;
-    }
-    if (file.size > 10 * 1024 * 1024) {
-      setBuktiError('Foto bukti terlalu besar (maksimal 10 MB).');
-      return;
-    }
-    setBuktiError(null);
-    setBuktiLoading(true);
-    try {
-      const raw = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result));
-        reader.onerror = () => reject(new Error('Gagal membaca file bukti.'));
-        reader.readAsDataURL(file);
-      });
-      let compressed = raw;
-      try {
-        compressed = await compressImage(raw, 1600, 0.82);
-      } catch {
-        // Kompresi gagal -> pakai foto asli, bukti tetap tersimpan.
-        compressed = raw;
-      }
-      setDraft((d) => ({ ...d, buktiDataUrl: compressed }));
-    } catch (e) {
-      setBuktiError(e instanceof Error ? e.message : 'Gagal membaca file bukti.');
-    } finally {
-      setBuktiLoading(false);
-    }
-  };
-
-  const removeBukti = () => {
-    setDraft((d) => ({ ...d, buktiDataUrl: null }));
-    setBuktiError(null);
+    setDraft((d) => ({ ...d, total: n, diterima: n }));
   };
 
   const updateItem = (id: string, patch: Partial<ReceiptDraftItem>) => {
@@ -268,54 +237,6 @@ export default function ScanReview({
       : selfieStatus === 'profil'
         ? 'Foto profil dipakai (selfie gagal)'
         : 'Foto muka tidak tersedia';
-
-  const buktiUpload = (inputRef: React.RefObject<HTMLInputElement | null>, testId: string) => (
-    <div>
-      <input
-        ref={inputRef}
-        type="file"
-        accept="image/jpeg,image/png,image/webp"
-        hidden
-        data-testid={testId}
-        onChange={(e) => {
-          void handleBuktiFile(e.target.files?.[0]);
-          e.target.value = '';
-        }}
-      />
-      {draft.buktiDataUrl ? (
-        <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-          <img
-            src={draft.buktiDataUrl}
-            alt="Bukti transfer/QRIS"
-            data-testid="bukti-preview"
-            style={{ width: 96, height: 96, objectFit: 'cover', borderRadius: 10, border: '1px solid var(--border)' }}
-          />
-          <div style={{ flex: 1, minWidth: 160 }}>
-            <p style={{ fontSize: 13, margin: '0 0 6px' }}>
-              <strong>Bukti terlampir.</strong> <span className="muted">Pastikan nomor, nominal, dan tanggal terlihat jelas.</span>
-            </p>
-            <div className="row" style={{ flexWrap: 'wrap' }}>
-              <Btn variant="outline" onClick={() => inputRef.current?.click()} disabled={buktiLoading}>
-                <ImagePlus size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Ganti Bukti
-              </Btn>
-              <Btn variant="ghost" onClick={removeBukti}>
-                <X size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Hapus
-              </Btn>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <Btn variant="outline" onClick={() => inputRef.current?.click()} disabled={buktiLoading} loading={buktiLoading}>
-          <ImagePlus size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Upload Foto Bukti
-        </Btn>
-      )}
-      {buktiError && (
-        <p role="alert" style={{ color: '#fca5a5', fontSize: 13, margin: '8px 0 0' }}>
-          {buktiError}
-        </p>
-      )}
-    </div>
-  );
 
   return (
     <div className="stack">
@@ -375,14 +296,14 @@ export default function ScanReview({
           </button>
         </div>
 
-        {/* Field header */}
+        {/* Field header — nama toko dikunci 'TASIK JAYA', bayar selalu tunai */}
         <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-          <TextInput
-            label="Nama toko"
-            value={draft.toko}
-            placeholder="Nama toko (isi bila kosong)"
-            onChange={(e) => setDraft((d) => ({ ...d, toko: e.target.value }))}
-          />
+          <div className="field">
+            <span className="field-label">Nama toko</span>
+            <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Nama toko">
+              {STORE_NAME}
+            </div>
+          </div>
           <label className="field">
             <span className="field-label">Tanggal nota</span>
             <input
@@ -395,24 +316,12 @@ export default function ScanReview({
               }}
             />
           </label>
-          <label className="field">
-            <span className="field-label">Metode bayar</span>
-            <select
-              className="input"
-              value={draft.metode}
-              onChange={(e) =>
-                setDraft((d) => ({
-                  ...d,
-                  metode: e.target.value as PaymentMethod,
-                  diterima: e.target.value === 'tunai' ? d.total : d.diterima,
-                }))
-              }
-            >
-              <option value="tunai">Tunai</option>
-              <option value="transfer">Transfer</option>
-              <option value="qris">QRIS</option>
-            </select>
-          </label>
+          <div className="field">
+            <span className="field-label">Pembayaran</span>
+            <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Pembayaran">
+              Tunai
+            </div>
+          </div>
         </div>
 
         {/* Item — edit inline (opsional: total saja juga bisa) */}
@@ -489,12 +398,20 @@ export default function ScanReview({
             <span className="field-label">Total nota (Rp) — wajib</span>
             <RupiahCell value={draft.total} ariaLabel="Total nota" autoFocus onChange={setTotal} />
           </label>
-          {draft.metode === 'tunai' && (
-            <label className="field">
-              <span className="field-label">Uang diterima (Rp)</span>
-              <RupiahCell value={draft.diterima} ariaLabel="Uang diterima" onChange={(n) => setDraft((d) => ({ ...d, diterima: n }))} />
-            </label>
-          )}
+          <label className="field">
+            <span className="field-label">Uang cash yang masuk (Rp)</span>
+            <RupiahCell value={draft.diterima} ariaLabel="Uang diterima" onChange={(n) => setDraft((d) => ({ ...d, diterima: n }))} />
+          </label>
+          <div className="field">
+            <span className="field-label">Kembalian (otomatis)</span>
+            <div
+              className="input"
+              style={{ display: 'flex', alignItems: 'center', fontWeight: 700, color: kembalian < 0 ? '#f87171' : 'inherit' }}
+              aria-label="Kembalian"
+            >
+              {formatIDR(Math.max(0, kembalian))}
+            </div>
+          </div>
         </div>
 
         {draft.items.length > 0 ? (
@@ -512,20 +429,6 @@ export default function ScanReview({
           <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
             Total diketik manual dari foto nota — tanpa rincian baris.
           </p>
-        )}
-
-        {/* Bukti transfer/QRIS — wajib bila metode transfer/qris */}
-        {butuhBukti && (
-          <div style={{ marginTop: 16, border: '1px solid var(--border)', borderRadius: 12, padding: 12, background: 'var(--input-bg)' }}>
-            <h3 className="section-title" style={{ fontSize: 15, marginTop: 0 }}>
-              Bukti {draft.metode === 'qris' ? 'QRIS' : 'Transfer'} <span style={{ color: '#f87171' }}>* wajib</span>
-            </h3>
-            <p className="muted" style={{ fontSize: 13, margin: '0 0 10px' }}>
-              Foto bukti transfer/QRIS yang jelas (nominal, tanggal, dan nama terlihat) wajib di-upload sebelum nota
-              bisa disimpan.
-            </p>
-            {buktiUpload(buktiInputRef, 'bukti-upload')}
-          </div>
         )}
 
         {/* Peringatan validasi ANGKA (live) — nama tidak pernah masuk sini */}
@@ -571,7 +474,7 @@ export default function ScanReview({
           <div style={{ display: 'grid', gap: 8, fontSize: 14 }}>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="muted">Toko</span>
-              <strong>{draft.toko || '(belum diisi)'}</strong>
+              <strong>{STORE_NAME}</strong>
             </div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
               <span className="muted">Tanggal</span>
@@ -723,58 +626,24 @@ export default function ScanReview({
                 itemnya.
               </p>
             )}
-            {draft.metode === 'tunai' && (
-              <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-                <span className="muted">Uang diterima</span>
-                <strong
-                  style={{ color: gate.diterimaKurang ? '#f87171' : 'inherit', fontVariantNumeric: 'tabular-nums' }}
-                >
-                  {formatIDR(draft.diterima)}
-                </strong>
-              </div>
-            )}
+            <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
+              <span className="muted">Uang cash yang masuk</span>
+              <strong
+                style={{ color: gate.diterimaKurang ? '#f87171' : 'inherit', fontVariantNumeric: 'tabular-nums' }}
+              >
+                {formatIDR(draft.diterima)}
+              </strong>
+            </div>
+            <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
+              <span className="muted">Kembalian</span>
+              <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{formatIDR(Math.max(0, kembalian))}</strong>
+            </div>
             {gate.diterimaKurang && (
               <p role="alert" style={{ color: '#fca5a5', fontSize: 13, margin: 0 }}>
                 Uang diterima kurang dari total — kembalian tidak bisa dihitung.
               </p>
             )}
           </div>
-
-          {/* BUKTI TRANSFER/QRIS — tampil di dalam modal juga */}
-          {butuhBukti && (
-            <div
-              style={{
-                border: `1px solid ${gate.buktiOk ? 'var(--border)' : 'rgba(248,113,113,0.65)'}`,
-                borderRadius: 12,
-                padding: '12px 14px',
-                background: 'var(--input-bg)',
-                display: 'grid',
-                gap: 10,
-              }}
-            >
-              <div className="row" style={{ justifyContent: 'space-between' }}>
-                <strong style={{ fontSize: 14 }}>Bukti {draft.metode === 'qris' ? 'QRIS' : 'Transfer'}</strong>
-                {gate.buktiOk ? (
-                  <Badge tone="success">Terlampir</Badge>
-                ) : (
-                  <Badge tone="danger">Belum ada</Badge>
-                )}
-              </div>
-              {draft.buktiDataUrl ? (
-                <img
-                  src={draft.buktiDataUrl}
-                  alt="Bukti transfer/QRIS"
-                  data-testid="bukti-preview-modal"
-                  style={{ width: '100%', maxHeight: 220, objectFit: 'contain', borderRadius: 10, border: '1px solid var(--border)', background: '#000' }}
-                />
-              ) : (
-                <p role="alert" style={{ color: '#fca5a5', fontSize: 13, margin: 0 }}>
-                  Wajib upload bukti transfer/QRIS yang jelas sebelum simpan.
-                </p>
-              )}
-              {buktiUpload(buktiModalInputRef, 'bukti-upload-modal')}
-            </div>
-          )}
 
           {/* DAFTAR MASALAH ANGKA */}
           {gate.issues.length > 0 && (
@@ -843,7 +712,7 @@ export default function ScanReview({
               variant="primary"
               disabled={!canSave || saving}
               loading={saving}
-              onClick={() => onSave(draft)}
+              onClick={() => onSave({ ...draft, toko: STORE_NAME, metode: 'tunai' })}
               style={{ flex: 1 }}
               data-testid="simpan-nota"
             >

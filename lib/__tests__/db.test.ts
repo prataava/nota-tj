@@ -4,7 +4,6 @@ import {
   DuplicateIdempotencyKeyError,
   addRecord,
   backup,
-  clearDemoData,
   db,
   logAudit,
   restore,
@@ -51,8 +50,10 @@ function cashTx(id: string, isDemo: unknown): CashTransaction {
   };
 }
 
-describe('clearDemoData — hanya isDemo === true (boolean) yang dihapus', () => {
-  it('menghapus record true, menyisakan false dan angka 1, di semua tabel', async () => {
+describe('isDemo legacy — record lama ber-flag isDemo true diperlakukan sebagai data biasa', () => {
+  it('record true / false / angka 1 SEMUANYA tersimpan (tidak ada penghapusan massal lagi)', async () => {
+    // Mode demo + clearDemoData dihapus 7 Des 2026: tidak ada lagi fungsi
+    // yang menghapus record berdasarkan isDemo. Semua nilai flag bertahan.
     await db.receipts.bulkAdd([
       receipt('r-true', true),
       receipt('r-false', false),
@@ -63,35 +64,20 @@ describe('clearDemoData — hanya isDemo === true (boolean) yang dihapus', () =>
       cashTx('t-false', false),
       cashTx('t-satu', 1),
     ]);
-    await db.settings.put({ key: 'demoMode', value: '1' });
 
-    await clearDemoData();
-
-    expect(await db.receipts.toArray()).toHaveLength(2);
-    expect((await db.receipts.toArray()).map((r) => r.id).sort()).toEqual(['r-false', 'r-satu']);
-    expect(await db.cashTransactions.toArray()).toHaveLength(2);
-    expect((await db.cashTransactions.toArray()).map((t) => t.id).sort()).toEqual(['t-false', 't-satu']);
+    expect(await db.receipts.toArray()).toHaveLength(3);
+    expect((await db.receipts.toArray()).map((r) => r.id).sort()).toEqual(['r-false', 'r-satu', 'r-true']);
+    expect(await db.cashTransactions.toArray()).toHaveLength(3);
+    expect((await db.cashTransactions.toArray()).map((t) => t.id).sort()).toEqual(['t-false', 't-satu', 't-true']);
   });
 
-  it('tidak melempar DataError (regresi: .equals(true) dilarang)', async () => {
-    await db.receipts.add(receipt('r-true', true));
-    await expect(clearDemoData()).resolves.toBeUndefined();
-    expect(await db.receipts.count()).toBe(0);
-  });
-
-  it('menghapus flag demoMode dan demoSeeded', async () => {
+  it('flag demoMode/demoSeeded basi di settings tidak berpengaruh apa pun', async () => {
     await db.settings.put({ key: 'demoMode', value: '1' });
     await db.settings.put({ key: 'demoSeeded', value: '1' });
-    await db.receipts.add(receipt('r-true', true));
-    await clearDemoData();
-    expect(await db.settings.get('demoMode')).toBeUndefined();
-    expect(await db.settings.get('demoSeeded')).toBeUndefined();
-  });
-
-  it('tidak menyentuh settings lain', async () => {
-    await db.settings.put({ key: 'demoMode', value: '1' });
     await db.settings.put({ key: 'notifications', value: '1' });
-    await clearDemoData();
+    await db.receipts.add(receipt('r-keep', true));
+    // Tidak ada kode yang membaca flag itu lagi — data & settings utuh.
+    expect(await db.receipts.count()).toBe(1);
     expect(await db.settings.get('notifications')).toEqual({ key: 'notifications', value: '1' });
   });
 });
@@ -121,13 +107,13 @@ describe('addRecord — atomik (cek-duplikat + insert satu transaksi)', () => {
 describe('restore — validasi ketat sebelum menulis', () => {
   it('round-trip backup() → restore() memulihkan data', async () => {
     await db.receipts.add(receipt('r1', false));
-    await db.settings.put({ key: 'demoMode', value: '1' });
+    await db.settings.put({ key: 'notifications', value: '1' });
     const json = await backup();
     await db.delete();
     await db.open();
     await restore(json);
     expect(await db.receipts.get('r1')).toBeDefined();
-    expect((await db.settings.get('demoMode'))?.value).toBe('1');
+    expect((await db.settings.get('notifications'))?.value).toBe('1');
   });
 
   it('menolak app bukan nota-tj', () => {

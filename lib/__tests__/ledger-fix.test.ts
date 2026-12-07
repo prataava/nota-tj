@@ -8,7 +8,7 @@ import {
   computeBalances,
   type Balances,
 } from '../ledger';
-import { buildDemoSeed, DEMO_EXPECTED, verifyDemoBalances } from '../seed';
+import { SCENARIO_EXPECTED, buildScenarioTxs, verifyScenarioBalances } from './fixtures';
 import type { CashAccount, CashTransaction, Handover } from '../types';
 
 function tx(partial: Partial<CashTransaction> & { type: CashTransaction['type'] }): CashTransaction {
@@ -234,26 +234,26 @@ describe('invarian totalToko setelah edit + batal', () => {
   });
 });
 
-describe('skenario demo tetap 960.000 / 860.000 / 100.000 / 500.000', () => {
-  it('angka demo tidak berubah setelah perbaikan ledger', () => {
-    const b = verifyDemoBalances();
+describe('skenario toko tetap 960.000 / 860.000 / 100.000 / 500.000', () => {
+  it('angka skenario tidak berubah setelah perbaikan ledger', () => {
+    const b = verifyScenarioBalances();
     expect(b.totalToko).toBe(960000);
     expect(b.utama).toBe(860000);
     expect(b.kembalian).toBe(100000);
-    expect(b.kecil).toBe(DEMO_EXPECTED.kecil);
+    expect(b.kecil).toBe(SCENARIO_EXPECTED.kecil);
     expect(b.totalKeBos).toBe(500000);
-    expect(b).toEqual(expect.objectContaining(DEMO_EXPECTED));
+    expect(b).toEqual(expect.objectContaining(SCENARIO_EXPECTED));
     assertInvariant(b);
   });
 
-  it('demo + 1 handover_cancel fiktif mengurangi totalKeBos tapi invarian tetap', () => {
-    const { cashTransactions } = buildDemoSeed();
+  it('skenario + 1 handover_cancel fiktif mengurangi totalKeBos tapi invarian tetap', () => {
+    const cashTransactions = buildScenarioTxs();
     const cancel = tx({
       type: 'handover_cancel',
       account: 'utama',
       amount: 500000,
       penerima: 'Bos TJ',
-      catatan: 'Pembatalan demo',
+      catatan: 'Pembatalan penyerahan (uji)',
     });
     const b = computeBalances([...cashTransactions, cancel]);
     expect(b.totalKeBos).toBe(0);

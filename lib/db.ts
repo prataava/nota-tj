@@ -1,17 +1,17 @@
 /**
  * lib/db.ts — Dexie (IndexedDB) Nota TJ.
  *
- * KEPUTUSAN ARSITEKTUR: SATU database `notatj`, flag `isDemo` di tiap record.
- * Alasan: satu koneksi, satu migrasi, demo bisa dihapus massal lewat filter
- * `isDemo` tanpa menyentuh produksi; dua DB terpisah justru berisiko salah
- * koneksi saat builder menambah tabel baru. Hapus demo = delete semua record
- * isDemo === true di semua tabel (lihat clearDemoData()).
+ * SATU database `notatj` untuk SEMUA data (data selalu real — mode demo
+ * dihapus 7 Des 2026, tidak ada lagi seed demo / hapus demo).
  *
- * PERINGATAN isDemo: flag ini BOOLEAN. Jangan pernah memakai
- * `.where('isDemo').equals(1)` (tidak cocok — boolean bukan 1) dan jangan
- * `.where('isDemo').equals(true)` (boolean BUKAN key IndexedDB yang valid —
- * Dexie/IndexedDB melempar DataError). Pakai `.filter(r => r.isDemo === true)`
- * yang dievaluasi di memori.
+ * CATATAN isDemo (LEGACY, DIABAIKAN): tiap record masih membawa field
+ * opsional `isDemo` (lihat lib/types.ts) demi kompatibilitas dengan
+ * record lama dan file yang menulisnya. Field ini TIDAK PERNAH dibaca
+ * untuk logika apa pun: record lama dengan isDemo === true diperlakukan
+ * sebagai data biasa (data real user tidak pernah hilang/tertutup karena
+ * flag ini). Tidak ada lagi penghapusan massal berdasarkan flag ini.
+ * Skema Dexie v1 dipertahankan apa adanya (indeks isDemo tetap ada) agar
+ * tidak perlu migrasi versi database.
  *
  * Foto nota (ReceiptImage): disimpan TERKOMPRESI — JPEG kualitas ~0.8, sisi
  * terpanjang maks 1600px — supaya IndexedDB tidak membengkak. Batas upload:
@@ -19,7 +19,6 @@
  * dataUrl bisa dibuka ukuran penuh (lightbox) dari detail nota.
  */
 import Dexie, { type Table } from 'dexie';
-import { DEMO_BOSS_PIN, hashPinSalted, randomPinSaltHex } from './pinHash';
 import type {
   AuditLog,
   CashTransaction,
@@ -177,62 +176,6 @@ async function enqueueSync(
 /** Ambil foto asli nota berdasarkan receiptId (untuk lightbox ukuran penuh). */
 export async function getReceiptImage(receiptId: string): Promise<ReceiptImage | undefined> {
   return db.receiptImages.where('receiptId').equals(receiptId).first();
-}
-
-/**
- * Hapus SEMUA data demo (isDemo === true) di semua tabel — produksi tidak
- * tersentuh. Record dengan isDemo false ATAU isDemo 1 (angka, data korup/
- * legacy) TIDAK dihapus — hanya boolean true persis yang dihapus.
- *
- * JANGAN `.where('isDemo').equals(1)` (boolean tidak pernah == 1 di key
- * IndexedDB) dan JANGAN `.equals(true)` (boolean bukan key IndexedDB yang
- * valid — melempar DataError). `.filter()` dievaluasi di memori.
- *
- * PIN BOS TIDAK BOLEH IKUT TERHAPUS (FIX-PIN, BUG 1 — KRITIS): PIN default
- * 1234 hanya diterima bila demoMode === '1' (lihat verifyBossPin di
- * lib/auth.ts). Bila belum ada PIN tersimpan dan demoMode ikut dihapus,
- * bos langsung kekunci (PIN 1234 ditolak, "Belum ada PIN bos"). Maka
- * SEBELUM flag demo dihapus, PIN yang sedang berlaku diabadikan: bila
- * belum ada bossPinHash DAN demoMode sedang '1' (artinya PIN 1234 sedang
- * berlaku), PIN 1234 disimpan sebagai hash bersalt — jadi tetap berfungsi
- * setelah demo dibersihkan. Bila PIN lain sudah diatur (hash sudah ada),
- * hash/salt itu TIDAK disentuh. Data real TIDAK disentuh.
- * Flag demo yang dihapus: demoMode + demoSeeded.
- */
-export async function clearDemoData(): Promise<void> {
-  const tables: TableName[] = [
-    'users',
-    'stores',
-    'receipts',
-    'receiptImages',
-    'ocrJobs',
-    'cashTransactions',
-    'cashTransfers',
-    'changeFunds',
-    'handovers',
-    'expenses',
-    'paymentTransactions',
-    'auditLogs',
-    'dailyClosings',
-    'syncQueue',
-  ];
-  // Abadikan PIN yang sedang berlaku SEBELUM flag demo dihapus (di luar
-  // transaksi hapus — hash/salt ditulis sebagai settings biasa).
-  const demoMode = (await db.settings.get('demoMode'))?.value;
-  const existingHash = await db.settings.get('bossPinHash');
-  if (!existingHash && demoMode === '1') {
-    const salt = randomPinSaltHex();
-    const hash = await hashPinSalted(DEMO_BOSS_PIN, salt);
-    await db.settings.put({ key: 'bossPinSalt', value: salt });
-    await db.settings.put({ key: 'bossPinHash', value: hash });
-  }
-  await db.transaction('rw', [...tables.map((t) => db.table(t)), db.settings], async () => {
-    for (const name of tables) {
-      await db.table(name).filter((r: { isDemo?: unknown }) => r.isDemo === true).delete();
-    }
-    await db.settings.delete('demoMode');
-    await db.settings.delete('demoSeeded');
-  });
 }
 
 /** Export seluruh isi DB sebagai JSON (backup). */

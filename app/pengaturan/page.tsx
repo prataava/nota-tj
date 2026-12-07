@@ -2,13 +2,12 @@
 /**
  * app/pengaturan/page.tsx — Pengaturan Nota TJ.
  *
- * - Semua role: tema gelap/terang, notifikasi, profil sendiri, Mode Demo
- *   (opt-in, berlabel DEMO — bisa dinyalakan siapa saja; data demo terpisah
- *   dari data real), dan — bila belum ada PIN bos tersimpan — atur PIN bos
- *   pertama kali (menutup deadlock instalasi fresh: staff tidak bisa masuk
- *   Mode Bos tanpa PIN, bos tidak bisa masuk tanpa demo).
+ * - Semua role: tema gelap/terang, notifikasi, profil sendiri, dan — bila
+ *   belum ada PIN bos tersimpan — atur PIN bos pertama kali (menutup
+ *   deadlock instalasi fresh: staff tidak bisa masuk Mode Bos tanpa PIN).
+ *   Data SELALU real — tidak ada lagi mode demo (dihapus 7 Des 2026).
  * - BOS SAJA: profil toko + logo, nomor WA bos, backup/restore, kelola staff,
- *   keamanan (ubah PIN bos, hash SHA-256 via lib/auth), hapus data demo,
+ *   keamanan (ubah PIN bos, hash SHA-256 via lib/auth),
  *   ekspor data, riwayat sinkronisasi.
  * - Sinkronisasi antarperangkat BELUM ADA backend-nya: antrean sync_queue
  *   ditampilkan apa adanya dengan keterangan jujur "menunggu backend".
@@ -19,7 +18,6 @@ import {
   CalendarCheck,
   Database,
   Download,
-  FlaskConical,
   KeyRound,
   MessageCircle,
   Moon,
@@ -27,7 +25,6 @@ import {
   ShieldAlert,
   Store,
   Sun,
-  Trash2,
   Upload,
   UserPlus,
   Users,
@@ -38,18 +35,16 @@ import {
   DuplicateIdempotencyKeyError,
   addRecord,
   backup,
-  clearDemoData,
   db,
   logAudit,
   newId,
   restore,
 } from '@/lib/db';
-import { getBossPinHash, getCurrentUser, getTheme, isBossPinDefault, setBossPin, setCurrentUser, setTheme, verifyBossPin } from '@/lib/auth';
+import { getBossPinHash, getCurrentUser, getTheme, setBossPin, setCurrentUser, setTheme, verifyBossPin } from '@/lib/auth';
 import { getBossWaNumber, setBossWaNumber } from '@/lib/wa';
 import { downloadTextFile } from '@/lib/export';
 import { formatIDR, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
 import { computeReport, reconcileCash, type ReportSummary } from '@/lib/reports';
-import { seedDemo } from '@/lib/seed';
 import { Badge, Btn, GlassCard, Modal, MoneyInput, TextInput, Toast, useToast } from '@/components/ui';
 import type { DailyClosing, Store as StoreType, SyncQueue, User } from '@/lib/types';
 
@@ -119,21 +114,15 @@ export default function PengaturanPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [newStaffNama, setNewStaffNama] = useState('');
 
-  // PIN
-  const [pinSudahDiubah, setPinSudahDiubah] = useState(false);
-  // Ada PIN tersimpan (hash ada) — bedakan dari "PIN sudah diubah dari
-  // default": hash 1234 yang diabadikan saat hapus demo tetap berarti
-  // PIN masih default (FIX-PIN, BUG 1b).
+  // PIN — ada PIN tersimpan (hash ada) atau belum. Tidak ada PIN default:
+  // instalasi baru wajib atur PIN lewat "Atur PIN Bos (Pertama Kali)".
   const [hasPin, setHasPin] = useState(false);
   const [pinLama, setPinLama] = useState('');
   const [pinBaru, setPinBaru] = useState('');
   const [pinKonfirm, setPinKonfirm] = useState('');
 
-  // Restore / hapus demo
+  // Restore
   const [restoreFile, setRestoreFile] = useState<{ name: string; json: string; ringkasan: string } | null>(null);
-  const [confirmHapusDemo, setConfirmHapusDemo] = useState(false);
-  const [demoCount, setDemoCount] = useState(0);
-  const [demoLoading, setDemoLoading] = useState(false);
 
   // Nomor WA bos (BOS saja)
   const [waBos, setWaBos] = useState('');
@@ -168,14 +157,9 @@ export default function PengaturanPage() {
     const logoRow = await db.settings.get('storeLogo');
     if (logoRow?.value) setLogoUrl(logoRow.value);
     setUsers(await db.users.toArray());
-    // Status PIN membandingkan NILAI PIN dengan default (FIX-PIN, BUG 1b):
-    // hash 1234 yang diabadikan saat hapus demo tetap "Masih PIN default".
     const pinHash = await getBossPinHash();
     setHasPin(pinHash !== null);
-    setPinSudahDiubah(!(await isBossPinDefault()));
     setWaBos(toLocalWa(await getBossWaNumber()));
-    // isDemo boolean — JANGAN .equals(1) (tidak cocok) / .equals(true) (DataError).
-    setDemoCount(await db.cashTransactions.filter((r) => r.isDemo === true).count());
     setSyncQueue(await db.syncQueue.toArray());
     // Penutupan Harian: ringkasan hari ini (WIB) + riwayat 10 terakhir.
     const today = tanggalWIB(new Date());
@@ -356,10 +340,9 @@ export default function PengaturanPage() {
     if (!/^\d{4,6}$/.test(pinBaru)) return push('PIN baru harus 4-6 digit angka.', 'error');
     if (pinBaru !== pinKonfirm) return push('Konfirmasi PIN tidak sama dengan PIN baru.', 'error');
     try {
-      // Bila belum ada PIN tersimpan (mis. demo baru dihapus dan PIN default
-      // ikut nonaktif), ini pengaturan PIN pertama — tidak ada PIN lama yang
-      // perlu diverifikasi. Form ini hanya bisa dibuka peran BOS, jadi
-      // pengecualian ini aman. Bila sudah ada PIN, PIN lama WAJIB benar.
+      // Bila belum ada PIN tersimpan, ini pengaturan PIN pertama — tidak ada
+      // PIN lama yang perlu diverifikasi. Form ini hanya bisa dibuka peran
+      // BOS, jadi pengecualian ini aman. Bila sudah ada PIN, PIN lama WAJIB benar.
       const hasPin = (await getBossPinHash()) !== null;
       if (hasPin) {
         const ok = await verifyBossPin(pinLama);
@@ -371,7 +354,6 @@ export default function PengaturanPage() {
       setPinBaru('');
       setPinKonfirm('');
       setHasPin(true);
-      setPinSudahDiubah(!(await isBossPinDefault()));
       push('PIN bos berhasil diubah.', 'success');
     } catch (e) {
       push(`Gagal mengubah PIN: ${e instanceof Error ? e.message : 'error'}`, 'error');
@@ -397,9 +379,8 @@ export default function PengaturanPage() {
   /**
    * Atur PIN Bos PERTAMA KALI (bila belum ada PIN tersimpan). Tanpa ini,
    * instalasi fresh menemui jalan buntu: staff tidak bisa masuk Mode Bos
-   * tanpa PIN, dan PIN default 1234 hanya aktif bila Mode Demo menyala.
-   * Form ini hanya tampil bila belum ada PIN — setelah PIN diatur, hanya
-   * bos yang bisa mengubahnya (form "Ubah PIN Bos" di atas).
+   * tanpa PIN. Form ini hanya tampil bila belum ada PIN — setelah PIN
+   * diatur, hanya bos yang bisa mengubahnya (form "Ubah PIN Bos" di atas).
    */
   const setPinPertama = async () => {
     if (!me) return;
@@ -412,44 +393,9 @@ export default function PengaturanPage() {
       setPinBaru('');
       setPinKonfirm('');
       setHasPin(true);
-      setPinSudahDiubah(!(await isBossPinDefault()));
       push('PIN bos diatur. Bos kini bisa masuk Mode Bos dengan PIN ini.', 'success');
     } catch (e) {
       push(`Gagal mengatur PIN: ${e instanceof Error ? e.message : 'error'}`, 'error');
-    }
-  };
-
-  const doClearDemo = async () => {
-    if (!me) return;
-    try {
-      await clearDemoData();
-      await logAudit('settings.demo.clear', 'settings', me.id, { detail: 'Data demo dihapus' });
-      setConfirmHapusDemo(false);
-      push('Data demo dihapus. Memuat ulang…', 'success');
-      window.setTimeout(() => window.location.reload(), 800);
-    } catch (e) {
-      push(`Gagal menghapus data demo: ${e instanceof Error ? e.message : 'error'}`, 'error');
-    }
-  };
-
-  /** Nyalakan Mode Demo (OPT-IN): seed skenario Rp960.000. Aplikasi
-   * default REAL dan kosong — demo hanya ada bila sengaja dinyalakan. */
-  const doEnableDemo = async () => {
-    if (!me) return;
-    setDemoLoading(true);
-    try {
-      const ok = await seedDemo();
-      if (ok) {
-        await logAudit('settings.demo.enable', 'settings', me.id, { detail: 'Mode Demo dinyalakan (skenario Rp960.000)' });
-        push('Mode Demo aktif (skenario Rp960.000). Memuat ulang…', 'success');
-        window.setTimeout(() => window.location.reload(), 800);
-      } else {
-        push('Mode Demo sudah aktif.', 'info');
-      }
-    } catch (e) {
-      push(`Gagal menyalakan Mode Demo: ${e instanceof Error ? e.message : 'error'}`, 'error');
-    } finally {
-      setDemoLoading(false);
     }
   };
 
@@ -556,7 +502,7 @@ export default function PengaturanPage() {
 
       {!isBoss ? (
         <GlassCard className="hero-card">
-          <p className="muted row"><ShieldAlert size={18} /> Pengaturan toko, nomor WA bos, backup/restore, kelola staff, dan keamanan hanya untuk Bos. Mode Demo di bawah bisa dinyalakan siapa saja (berlabel DEMO, data terpisah dari data real).</p>
+          <p className="muted row"><ShieldAlert size={18} /> Pengaturan toko, nomor WA bos, backup/restore, kelola staff, dan keamanan hanya untuk Bos.</p>
         </GlassCard>
       ) : (
         <>
@@ -622,7 +568,7 @@ export default function PengaturanPage() {
               {users.map((u) => (
                 <div key={u.id} className="row" style={{ justifyContent: 'space-between' }}>
                   <span>
-                    <strong>{u.nama}</strong> <span className="muted">· {u.role}{u.isDemo ? ' · DEMO' : ''}</span>
+                    <strong>{u.nama}</strong> <span className="muted">· {u.role}</span>
                     <br />
                     <Badge tone={u.aktif ? 'success' : 'danger'}>{u.aktif ? 'Aktif' : 'Nonaktif'}</Badge>
                   </span>
@@ -645,10 +591,10 @@ export default function PengaturanPage() {
           <Section title="Keamanan — PIN Bos" icon={<KeyRound size={18} />}>
             <p>
               Status PIN:{' '}
-              {pinSudahDiubah ? (
-                <Badge tone="success">Sudah diubah dari default</Badge>
+              {hasPin ? (
+                <Badge tone="success">PIN bos sudah diatur</Badge>
               ) : (
-                <Badge tone="warning">Masih PIN default — segera ganti</Badge>
+                <Badge tone="warning">Belum ada PIN bos — atur di bawah</Badge>
               )}
             </p>
             <TextInput label="PIN lama" type="password" inputMode="numeric" value={pinLama} onChange={(e) => setPinLama(e.target.value)} placeholder="4-6 digit" />
@@ -747,33 +693,13 @@ export default function PengaturanPage() {
         </>
       )}
 
-      {/* ---- Mode Demo (opt-in) — semua peran ---- */}
-      <Section title="Mode Demo" icon={<FlaskConical size={18} />}>
-        <p className="muted">
-          {demoCount > 0
-            ? `Mode Demo AKTIF — ada ${demoCount} transaksi demo di database (skenario Rp960.000). Semua data demo berlabel DEMO dan tidak mencampuri data produksi.`
-            : 'Mode Demo TIDAK AKTIF — aplikasi berjalan mode real (kosong bila belum ada data). Nyalakan demo untuk mencoba aplikasi dengan data contoh skenario Rp960.000.'}
-          {' '}Hapus demo hanya menghapus record berlabel demo — data produksi tidak tersentuh.
-        </p>
-        <div className="row" style={{ flexWrap: 'wrap' }}>
-          {demoCount === 0 && (
-            <Btn onClick={doEnableDemo} disabled={demoLoading} loading={demoLoading}>
-              <FlaskConical size={17} /> Nyalakan Mode Demo
-            </Btn>
-          )}
-          <Btn variant="danger" disabled={demoCount === 0} onClick={() => setConfirmHapusDemo(true)}>
-            <Trash2 size={17} /> Hapus Data Demo
-          </Btn>
-        </div>
-      </Section>
-
       {/* ---- PIN bos pertama kali — hanya bila belum ada PIN tersimpan ---- */}
       {!isBoss && !hasPin ? (
         <Section title="Atur PIN Bos (Pertama Kali)" icon={<KeyRound size={18} />}>
           <p className="muted">
             Belum ada PIN bos di perangkat ini. Atur PIN pertama kali di sini — PIN ini dipakai bos untuk
             masuk Mode Bos (ketuk logo 3× lalu masukkan PIN). Setelah PIN diatur, hanya bos yang bisa
-            mengubahnya. PIN default demo 1234 hanya aktif bila Mode Demo menyala.
+            mengubahnya.
           </p>
           <TextInput label="PIN baru" type="password" inputMode="numeric" value={pinBaru} onChange={(e) => setPinBaru(e.target.value)} placeholder="4-6 digit angka" />
           <TextInput label="Konfirmasi PIN baru" type="password" inputMode="numeric" value={pinKonfirm} onChange={(e) => setPinKonfirm(e.target.value)} placeholder="Ulangi PIN baru" />
@@ -794,17 +720,6 @@ export default function PengaturanPage() {
             </div>
           </div>
         ) : null}
-      </Modal>
-
-      {/* ---- Modal hapus demo ---- */}
-      <Modal open={confirmHapusDemo} onClose={() => setConfirmHapusDemo(false)} title="Hapus Data Demo?">
-        <div className="stack">
-          <p>Semua record demo ({demoCount} transaksi + nota, pengguna, dan audit demo) akan dihapus permanen. Data produksi TIDAK tersentuh. PIN bos juga TIDAK ikut terhapus.</p>
-          <div className="row">
-            <Btn variant="danger" onClick={doClearDemo}>Ya, Hapus Demo</Btn>
-            <Btn variant="ghost" onClick={() => setConfirmHapusDemo(false)}>Batal</Btn>
-          </div>
-        </div>
       </Modal>
 
       {/* ---- Modal penutupan harian ---- */}

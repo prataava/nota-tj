@@ -109,7 +109,7 @@ describe('get/set nomor bos (settings bossWaNumber)', () => {
 describe('buildWaMessage — tunai', () => {
   const r = receiptBase();
   it('berisi nomor nota, tanggal Indonesia, item, total, cara bayar, diterima + kembalian, Ibu, nama staff', () => {
-    const teks = buildWaMessage(r, { staffNama: 'Andi Rahman', adaFotoNota: true, adaBuktiBayar: false });
+    const teks = buildWaMessage(r, { staffNama: 'Andi Rahman', adaFotoNota: true });
     expect(teks).toContain('Halo Ibu');
     expect(teks).toContain('TJ-20261206-0001');
     expect(teks).toContain('6 Desember 2026');
@@ -123,19 +123,19 @@ describe('buildWaMessage — tunai', () => {
   });
   it('klaim foto terlampir hanya bila adaFotoNota true', () => {
     expect(
-      buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: true, adaBuktiBayar: false }),
+      buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: true }),
     ).toContain('Foto nota terlampir.');
-    const tanpa = buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: false, adaBuktiBayar: false });
+    const tanpa = buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: false });
     expect(tanpa).not.toContain('Foto nota terlampir.');
     expect(tanpa).toContain('Foto nota tidak terlampir di aplikasi.');
   });
   it('tidak menyebut bukti transfer untuk tunai', () => {
-    const teks = buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: false, adaBuktiBayar: false });
+    const teks = buildWaMessage(r, { staffNama: 'Andi', adaFotoNota: false });
     expect(teks).not.toMatch(/Bukti transfer|Bukti pembayaran QRIS/);
   });
 });
 
-describe('buildWaMessage — transfer / QRIS (klaim lampiran jujur)', () => {
+describe('buildWaMessage — catatan transfer/QRIS LAMA (teks tetap tunai)', () => {
   const transfer = receiptBase({
     nomor: 'TJ-20261206-0003',
     items: [{ id: 'i1', nama: 'Lemari plastik', qty: 1, hargaSatuan: 450000, jumlah: 450000 }],
@@ -144,31 +144,23 @@ describe('buildWaMessage — transfer / QRIS (klaim lampiran jujur)', () => {
     diterima: undefined,
     kembalian: undefined,
   });
-  it('transfer tanpa bukti → "belum terlampir", tanpa diterima/kembalian', () => {
-    const teks = buildWaMessage(transfer, { staffNama: 'Andi Rahman', adaFotoNota: false, adaBuktiBayar: false });
+  it('nota transfer lama → teks versi tunai, tanpa jejak kata transfer/bukti', () => {
+    const teks = buildWaMessage(transfer, { staffNama: 'Andi Rahman', adaFotoNota: false });
     expect(teks).toContain('TJ-20261206-0003');
     expect(teks).toContain('Total: Rp 450.000');
-    expect(teks).toContain('Dibayar: Transfer');
+    expect(teks).toContain('Dibayar: Tunai');
     expect(teks).not.toContain('Diterima:');
     expect(teks).not.toContain('Kembalian:');
-    expect(teks).not.toContain('Bukti transfer terlampir.');
-    expect(teks).toContain('Bukti transfer belum terlampir di aplikasi — bisa dilampirkan manual di WhatsApp.');
+    expect(teks).not.toMatch(/Transfer|QRIS|Bukti transfer|Bukti pembayaran QRIS/);
   });
-  it('transfer dengan bukti → klaim "Bukti transfer terlampir."', () => {
-    const teks = buildWaMessage(transfer, { staffNama: 'Andi Rahman', adaFotoNota: true, adaBuktiBayar: true });
-    expect(teks).toContain('Bukti transfer terlampir.');
-    expect(teks).not.toContain('belum terlampir');
-  });
-  it('QRIS tanpa bukti → klaim jujur QRIS, dengan bukti → terlampir', () => {
+  it('nota QRIS lama → teks versi tunai juga', () => {
     const qris = receiptBase({ metode: 'qris', diterima: undefined, kembalian: undefined });
-    const tanpa = buildWaMessage(qris, { staffNama: 'Andi', adaFotoNota: false, adaBuktiBayar: false });
-    expect(tanpa).toContain('Dibayar: QRIS');
-    expect(tanpa).toContain('Bukti pembayaran QRIS belum terlampir di aplikasi — bisa dilampirkan manual di WhatsApp.');
-    const dengan = buildWaMessage(qris, { staffNama: 'Andi', adaFotoNota: false, adaBuktiBayar: true });
-    expect(dengan).toContain('Bukti pembayaran QRIS terlampir.');
+    const teks = buildWaMessage(qris, { staffNama: 'Andi', adaFotoNota: false });
+    expect(teks).toContain('Dibayar: Tunai');
+    expect(teks).not.toMatch(/QRIS|Bukti pembayaran QRIS/);
   });
   it('nama staff fallback ke opts.staffNama bila receipt.staffNama kosong', () => {
-    const teks = buildWaMessage({ ...transfer, staffNama: undefined }, { staffNama: 'Budi', adaFotoNota: false, adaBuktiBayar: false });
+    const teks = buildWaMessage({ ...transfer, staffNama: undefined }, { staffNama: 'Budi', adaFotoNota: false });
     expect(teks).toContain('— Budi');
   });
 });

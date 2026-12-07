@@ -14,15 +14,19 @@
  *
  * - Nomor bos dimuat via getBossWaNumber() (settings bossWaNumber,
  *   default 0812-8600-4159).
- * - Teks dibangun otomatis via buildWaMessage(). Klaim "terlampir" di teks
- *   HANYA muncul bila file memang bisa ikut terkirim (supportsFileShare());
- *   bila share file tidak didukung, teks berkata jujur "belum terlampir di
- *   aplikasi — bisa dilampirkan manual di WhatsApp".
+ * - Teks dibangun otomatis via buildWaMessage() — SELALU versi tunai
+ *   (total + cash masuk + kembalian), tanpa varian transfer/QRIS.
+ *   Klaim "terlampir" di teks HANYA muncul bila file memang bisa ikut
+ *   terkirim (supportsFileShare()); bila share file tidak didukung, teks
+ *   berkata jujur "tidak terlampir di aplikasi".
  * - Status JUJUR setelah ditekan:
  *   - share  → "Terkirim lewat berbagi — foto + teks ikut terkirim."
- *   - wa-me  → "Chat WA terbuka, teks sudah terisi — lampirkan foto bukti
+ *   - wa-me  → "Chat WA terbuka, teks sudah terisi — lampirkan foto
  *     manual di WhatsApp." (foto TIDAK ikut terkirim)
  *   - batal → pengguna membatalkan share sheet; tidak ada yang terkirim.
+ * - Prop buktiDataUrl (LEGASI): foto bukti bayar dari catatan transfer
+ *   LAMA, bila ada, tetap ikut dilampirkan lewat share file — teks WA
+ *   tidak lagi menyebutnya.
  */
 import { useEffect, useState } from 'react';
 import { MessageCircle } from 'lucide-react';
@@ -41,7 +45,7 @@ export interface WaShareButtonProps {
   receipt: Receipt;
   /** Foto asli nota (dataUrl / path publik). null bila tidak ada. */
   fotoNotaDataUrl?: string | null;
-  /** Foto bukti bayar transfer/QRIS. null bila tidak ada. */
+  /** Foto bukti bayar dari catatan transfer LAMA (legasi). null bila tidak ada. */
   buktiDataUrl?: string | null;
   /** Nama staff pengirim (fallback bila receipt.staffNama kosong). */
   staffNama?: string;
@@ -88,11 +92,9 @@ export default function WaShareButton({
       // lampiran: klaim "terlampir" hanya bila share file didukung.
       const bisaShareFile = supportsFileShare();
       const adaFotoNota = Boolean(fotoNotaDataUrl) && bisaShareFile;
-      const adaBuktiBayar = Boolean(buktiDataUrl) && bisaShareFile;
       const teks = buildWaMessage(receipt, {
         staffNama: staffNama ?? receipt.staffNama ?? '',
         adaFotoNota,
-        adaBuktiBayar,
       });
       const foto: { nama: string; dataUrl: string }[] = [];
       if (fotoNotaDataUrl) {
@@ -137,7 +139,7 @@ export default function WaShareButton({
       ) : null}
       {status.kind === 'wa-me' ? (
         <p data-testid="wa-status" style={{ fontSize: 13.5, marginTop: 8 }}>
-          Chat WA terbuka, teks sudah terisi — lampirkan foto bukti manual di
+          Chat WA terbuka, teks sudah terisi — lampirkan foto manual di
           WhatsApp. Foto bisa diunduh dari halaman ini.
         </p>
       ) : null}

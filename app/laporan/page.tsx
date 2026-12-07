@@ -5,7 +5,6 @@
  * Periode Harian / Mingguan / Bulanan / rentang bebas, filter staff & metode.
  * Rekap dari lib/reports (computeReport) + rekonsiliasi kas (hitung fisik vs
  * saldo sistem) + export PDF / Excel / Print / Share (lib/export).
- * Termasuk checklist verifikasi angka demo 6 Des 2026 (skenario Rp960.000).
  */
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -13,7 +12,6 @@ import {
   ArrowLeft,
   Banknote,
   BarChart3,
-  CheckCircle2,
   Coins,
   Download,
   FileSpreadsheet,
@@ -23,10 +21,9 @@ import {
   Share2,
   ShieldAlert,
   Wallet,
-  XCircle,
 } from 'lucide-react';
 import { db } from '@/lib/db';
-import { computeReport, filterByMethod, filterByPeriod, periodRange, reconcileCash, verifyDemoReport, type ReportPreset, type ReportSummary } from '@/lib/reports';
+import { computeReport, filterByMethod, filterByPeriod, periodRange, reconcileCash, type ReportPreset, type ReportSummary } from '@/lib/reports';
 import { exportReportExcel, exportReportPdf, shareReport } from '@/lib/export';
 import { getCurrentUser } from '@/lib/auth';
 import { formatIDR, tanggalWIB } from '@/lib/format';
@@ -39,6 +36,9 @@ const PRESETS: { key: ReportPreset; label: string }[] = [
   { key: 'bulanan', label: 'Bulanan' },
   { key: 'kustom', label: 'Rentang Tanggal' },
 ];
+
+/** Nama toko dikunci 'TASIK JAYA' — tidak bisa diganti (perintah user 7 Des 2026). */
+const STORE_NAME = 'TASIK JAYA';
 
 function Stat({ icon, label, value, accent }: { icon: React.ReactNode; label: string; value: string; accent?: boolean }) {
   return (
@@ -55,7 +55,6 @@ export default function LaporanPage() {
   const [loading, setLoading] = useState(true);
   const [allTxs, setAllTxs] = useState<CashTransaction[]>([]);
   const [users, setUsers] = useState<User[]>([]);
-  const [storeName, setStoreName] = useState('TASIK JAYA');
   const [preset, setPreset] = useState<ReportPreset>('harian');
   const [startDate, setStartDate] = useState(tanggalWIB(new Date()));
   const [endDate, setEndDate] = useState(tanggalWIB(new Date()));
@@ -68,14 +67,12 @@ export default function LaporanPage() {
     const user = getCurrentUser();
     setIsBoss(user.role === 'BOS');
     (async () => {
-      const [txs, us, stores] = await Promise.all([
+      const [txs, us] = await Promise.all([
         db.cashTransactions.toArray(),
         db.users.toArray(),
-        db.stores.toArray(),
       ]);
       setAllTxs(txs);
       setUsers(us.filter((u) => u.aktif));
-      if (stores[0]?.nama) setStoreName(stores[0].nama);
       setLoading(false);
     })().catch(() => setLoading(false));
   }, []);
@@ -136,7 +133,6 @@ export default function LaporanPage() {
     return [...list].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }, [staffTxs, period, method]);
 
-  const demo = useMemo(() => (loading ? null : verifyDemoReport(allTxs)), [loading, allTxs]);
   const recon = useMemo(
     () => (summary ? reconcileCash(summary.saldoPenutupan, fisik) : null),
     [summary, fisik],
@@ -145,7 +141,7 @@ export default function LaporanPage() {
   const doExportPdf = () => {
     if (!summary) return;
     try {
-      exportReportPdf(summary, [...listTxs].reverse(), { storeName, periodLabel }, fisikDiisi ? { hitungFisik: fisik, selisih: recon?.selisih ?? 0 } : undefined);
+      exportReportPdf(summary, [...listTxs].reverse(), { storeName: STORE_NAME, periodLabel }, fisikDiisi ? { hitungFisik: fisik, selisih: recon?.selisih ?? 0 } : undefined);
       push('PDF laporan diunduh.', 'success');
     } catch (e) {
       push(`Gagal export PDF: ${e instanceof Error ? e.message : 'error'}`, 'error');
@@ -154,7 +150,7 @@ export default function LaporanPage() {
   const doExportExcel = () => {
     if (!summary) return;
     try {
-      exportReportExcel(summary, [...listTxs].reverse(), { storeName, periodLabel }, fisikDiisi ? { hitungFisik: fisik, selisih: recon?.selisih ?? 0 } : undefined);
+      exportReportExcel(summary, [...listTxs].reverse(), { storeName: STORE_NAME, periodLabel }, fisikDiisi ? { hitungFisik: fisik, selisih: recon?.selisih ?? 0 } : undefined);
       push('Excel laporan diunduh.', 'success');
     } catch (e) {
       push(`Gagal export Excel: ${e instanceof Error ? e.message : 'error'}`, 'error');
@@ -162,7 +158,7 @@ export default function LaporanPage() {
   };
   const doShare = async () => {
     if (!summary) return;
-    const r = await shareReport(summary, { storeName, periodLabel });
+    const r = await shareReport(summary, { storeName: STORE_NAME, periodLabel });
     if (r === 'shared') push('Laporan dibagikan.', 'success');
     else if (r === 'copied') push('Ringkasan laporan disalin ke clipboard.', 'success');
     else push('Berbagi tidak tersedia di perangkat ini.', 'error');
@@ -199,7 +195,7 @@ export default function LaporanPage() {
       <Toast toasts={toasts} />
       <header>
         <h1 className="page-title">Laporan</h1>
-        <p className="page-sub">Laporan kas {storeName} — khusus Bos · {periodLabel}</p>
+        <p className="page-sub">Laporan kas {STORE_NAME} — khusus Bos · {periodLabel}</p>
       </header>
 
       {/* ---- Filter periode & staff & metode ---- */}
@@ -294,36 +290,6 @@ export default function LaporanPage() {
             <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>Share memakai menu berbagi perangkat bila tersedia, kalau tidak teks ringkasan disalin ke clipboard.</p>
           </GlassCard>
         </>
-      ) : null}
-
-      {/* ---- Verifikasi angka demo ---- */}
-      {demo ? (
-        <GlassCard className="hero-card">
-          <h2 className="section-title">Verifikasi Data Demo — 6 Des 2026</h2>
-          {!demo.dataDitemukan ? (
-            <p className="muted" style={{ marginTop: 8 }}>Mode demo tidak aktif — tidak ada data demo di perangkat ini. Nyalakan dari Pengaturan → Mode Demo untuk mencoba skenario Rp960.000.</p>
-          ) : (
-            <>
-              <p className="muted" style={{ marginTop: 4 }}>
-                Laporan harian 6 Des 2026 dari data demo harus cocok dengan skenario Rp960.000:{' '}
-                <strong style={{ color: demo.semuaLolos ? 'var(--accent)' : 'var(--danger)' }}>
-                  {demo.semuaLolos ? 'SEMUA COCOK' : 'ADA YANG TIDAK COCOK'}
-                </strong>
-              </p>
-              <div style={{ marginTop: 12 }} className="stack">
-                {demo.checks.map((c) => (
-                  <div key={c.label} className="row" style={{ justifyContent: 'space-between' }}>
-                    <span className="row" style={{ gap: 8 }}>
-                      {c.lolos ? <CheckCircle2 size={18} color="var(--accent)" /> : <XCircle size={18} color="var(--danger)" />}
-                      {c.label}
-                    </span>
-                    <span className="muted">{formatIDR(c.aktual)} <span style={{ fontSize: 12 }}>(harus {formatIDR(c.diharapkan)})</span></span>
-                  </div>
-                ))}
-              </div>
-            </>
-          )}
-        </GlassCard>
       ) : null}
     </div>
   );

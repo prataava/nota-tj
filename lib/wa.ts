@@ -20,10 +20,15 @@
  * KEJUJURAN LAMPIRAN: klaim "terlampir" di teks HANYA bila file memang
  * akan ikut terkirim. Karena teks dibangun SEBELUM jalur kirim diketahui,
  * WaShareButton mengecek dulu supportsFileShare(): bila share file TIDAK
- * didukung, teks dibangun dengan adaFotoNota/adaBuktiBayar = false, jadi
- * teks fallback berkata jujur "belum terlampir di aplikasi — bisa
- * dilampirkan manual di WhatsApp". Bila pengguna membatalkan share sheet
- * (AbortError), tidak ada yang terkirim dan dibatalkan = true.
+ * didukung, teks dibangun dengan adaFotoNota = false, jadi teks fallback
+ * berkata jujur "tidak terlampir di aplikasi". Bila pengguna membatalkan
+ * share sheet (AbortError), tidak ada yang terkirim dan dibatalkan = true.
+ *
+ * TUNAI SAJA (perintah user 7 Des 2026): teks WA selalu versi tunai —
+ * total nota + uang cash yang masuk + kembalian bila ada. Tidak ada lagi
+ * varian teks transfer/QRIS dan tidak ada lagi klaim bukti bayar; catatan
+ * transfer lama tetap tampil sebagai nota biasa dengan teks tunai (tanpa
+ * diterima/kembalian bila tidak tercatat).
  */
 import { db } from './db';
 import { formatIDR, formatTanggalWIB } from './format';
@@ -80,19 +85,6 @@ export async function setBossWaNumber(nomor: string): Promise<void> {
   await db.settings.put({ key: BOSS_WA_SETTINGS_KEY, value: normalized });
 }
 
-function metodeLabelWa(metode: Receipt['metode']): string {
-  switch (metode) {
-    case 'tunai':
-      return 'Tunai';
-    case 'transfer':
-      return 'Transfer';
-    case 'qris':
-      return 'QRIS';
-    default:
-      return metode;
-  }
-}
-
 export interface BuildWaMessageOpts {
   /** Nama staff pengirim (dipakai bila receipt.staffNama kosong). */
   staffNama: string;
@@ -101,19 +93,15 @@ export interface BuildWaMessageOpts {
    * false → teks berkata jujur foto tidak terlampir.
    */
   adaFotoNota: boolean;
-  /**
-   * true bila foto bukti bayar (transfer/QRIS) AKAN ikut terkirim.
-   * false → teks berkata jujur bukti belum terlampir (hanya transfer/QRIS).
-   */
-  adaBuktiBayar: boolean;
 }
 
 /**
- * Bangun teks WA otomatis (Bahasa Indonesia, menyapa "Ibu").
- * Diterima + kembalian HANYA bila tunai. Klaim lampiran JUJUR: "terlampir"
- * hanya bila flag opts true (file benar-benar ikut dikirim); bila tidak,
- * teks menulis "belum terlampir di aplikasi — bisa dilampirkan manual di
- * WhatsApp" (transfer/QRIS) / "tidak terlampir di aplikasi" (foto nota).
+ * Bangun teks WA otomatis (Bahasa Indonesia, menyapa "Ibu") — SELALU
+ * versi tunai: total nota + uang cash yang masuk + kembalian bila ada.
+ * Tidak ada varian transfer/QRIS dan tidak ada klaim bukti bayar.
+ * Klaim lampiran JUJUR: "terlampir" hanya bila flag opts true (file
+ * benar-benar ikut dikirim); bila tidak, teks menulis "tidak terlampir
+ * di aplikasi" (foto nota).
  */
 export function buildWaMessage(receipt: Receipt, opts: BuildWaMessageOpts): string {
   const lines: string[] = [];
@@ -128,28 +116,18 @@ export function buildWaMessage(receipt: Receipt, opts: BuildWaMessageOpts): stri
     lines.push(`Ongkir: ${formatIDR(receipt.ongkir ?? 0)}`);
   }
   lines.push(`Total: ${formatIDR(receipt.total)}`);
-  lines.push(`Dibayar: ${metodeLabelWa(receipt.metode)}`);
-  if (receipt.metode === 'tunai') {
-    if (receipt.diterima !== undefined) {
-      lines.push(`Diterima: ${formatIDR(receipt.diterima)}`);
-    }
-    if (receipt.kembalian !== undefined) {
-      lines.push(`Kembalian: ${formatIDR(receipt.kembalian)}`);
-    }
+  lines.push('Dibayar: Tunai');
+  if (receipt.diterima !== undefined) {
+    lines.push(`Diterima: ${formatIDR(receipt.diterima)}`);
+  }
+  if (receipt.kembalian !== undefined) {
+    lines.push(`Kembalian: ${formatIDR(receipt.kembalian)}`);
   }
   // --- Klaim lampiran (jujur, sesuai flag) ---
   if (opts.adaFotoNota) {
     lines.push('Foto nota terlampir.');
   } else {
     lines.push('Foto nota tidak terlampir di aplikasi.');
-  }
-  if (receipt.metode === 'transfer' || receipt.metode === 'qris') {
-    const label = receipt.metode === 'transfer' ? 'Bukti transfer' : 'Bukti pembayaran QRIS';
-    if (opts.adaBuktiBayar) {
-      lines.push(`${label} terlampir.`);
-    } else {
-      lines.push(`${label} belum terlampir di aplikasi — bisa dilampirkan manual di WhatsApp.`);
-    }
   }
   const staff = receipt.staffNama?.trim() || opts.staffNama.trim() || 'Staff';
   lines.push(`— ${staff}`);

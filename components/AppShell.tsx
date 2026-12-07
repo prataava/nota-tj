@@ -9,13 +9,6 @@
  * dari Pengaturan / halaman lain ketukan logo tidak membuka apa-apa.
  * AppShell mendengarkan event itu sendiri dan me-render PinPad.
  *
- * MODE REAL ADALAH DEFAULT (perintah user 14:11 WIB 6 Des 2026: "dan bukan
- * demo"): aplikasi TIDAK PERNAH otomatis men-seed data demo. Demo hanya
- * ada bila user sengaja menyalakannya dari Pengaturan → Mode Demo
- * (seedDemo() dipanggil dari sana). Yang dilakukan shell saat mount
- * hanyalah membersihkan flag demo basi dari instalasi rusak pra-FIX-DEMO
- * (cleanupBrokenDemoFlags) — tanpa gate, tanpa menunda render anak.
- *
  * Role dibaca dari localStorage (lib/auth.ts) dan DIPANTAU, bukan dibaca
  * sekali saat mount: pergantian role BOS <-> STAFF me-render ulang Nav
  * TANPA window.location.reload().
@@ -31,7 +24,6 @@ import { Nav } from '@/components/Nav';
 import { PinPad } from '@/components/PinPad';
 import { getCurrentUser, setRole as setAuthRole } from '@/lib/auth';
 import { logAudit } from '@/lib/db';
-import { cleanupBrokenDemoFlags } from '@/lib/seed';
 import type { Role } from '@/lib/types';
 
 const USER_KEY = 'nota-tj:user';
@@ -67,12 +59,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', refreshRole);
     };
   }, [refreshRole]);
-
-  // Bersihkan flag demo basi instalasi rusak (tanpa gate — anak langsung
-  // render; mode real adalah default, demo hanya via opt-in Pengaturan).
-  useEffect(() => {
-    cleanupBrokenDemoFlags().catch(() => undefined);
-  }, []);
 
   // PIN pad Mode Bos GLOBAL (FIX-PIN, BUG 2): AppShell sendiri yang
   // mendengarkan event triple-tap logo, jadi dialog PIN terbuka dari

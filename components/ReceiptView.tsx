@@ -16,6 +16,13 @@ export interface StoreInfo {
   telepon?: string;
 }
 
+/**
+ * Nama toko dikunci 'TASIK JAYA' (perintah user 7 Des 2026) — nilai
+ * store.nama dari database TIDAK lagi dipakai untuk tampilan, supaya nama
+ * toko tidak bisa diganti dari mana pun. Alamat/telepon tetap dari store.
+ */
+export const STORE_NAME = 'TASIK JAYA';
+
 export function verificationLabel(status: VerificationStatus): string {
   switch (status) {
     case 'diterima':
@@ -95,7 +102,7 @@ export default function ReceiptView({
       {/* Kop toko */}
       <div style={{ textAlign: 'center', marginBottom: 14 }}>
         <div style={{ fontSize: 20, fontWeight: 800, letterSpacing: '0.04em' }}>
-          {store?.nama ?? 'TASIK JAYA'}
+          {STORE_NAME}
         </div>
         {store?.alamat ? <div className="muted" style={{ fontSize: 12.5 }}>{store.alamat}</div> : null}
         {store?.telepon ? <div className="muted" style={{ fontSize: 12.5 }}>Telp: {store.telepon}</div> : null}
@@ -245,7 +252,7 @@ export default function ReceiptView({
         </div>
       ) : null}
       <p className="muted" style={{ fontSize: 12, textAlign: 'center', marginTop: 14 }}>
-        Terima kasih telah berbelanja di {store?.nama ?? 'TASIK JAYA'}
+        Terima kasih telah berbelanja di {STORE_NAME}
       </p>
     </div>
   );

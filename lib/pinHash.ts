@@ -3,14 +3,14 @@
  *
  * Dipisah dari lib/auth.ts agar lib/db.ts bisa memakainya tanpa import
  * sirkular (auth.ts mengimpor db; db.ts TIDAK BOLEH mengimpor auth.ts).
- * Dipakai clearDemoData() untuk mengabadikan PIN yang sedang berlaku
- * sebelum flag demo dihapus (FIX-PIN, 6 Des 2026) dan verifyBossPin().
+ * Dipakai verifyBossPin() / setBossPin() di lib/auth.ts.
  *
  * - PIN disimpan sebagai HASH SHA-256 BERSALT: sha256(salt + ':' + pin).
  * - Salt acak 16 byte (32 hex) per instalasi, diganti tiap setBossPin.
- * - PIN default HANYA demo: '1234' (DEMO_BOSS_PIN).
+ * - TIDAK ADA PIN default: instalasi baru wajib atur PIN lewat
+ *   "Atur PIN Bos (Pertama Kali)" di Pengaturan sebelum bos bisa masuk.
+ *   (Mode demo + PIN default 1234 dihapus 7 Des 2026.)
  */
-export const DEMO_BOSS_PIN = '1234';
 
 export async function sha256Hex(text: string): Promise<string> {
   const data = new TextEncoder().encode(text);

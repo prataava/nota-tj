@@ -1,4 +1,4 @@
-// lib/__tests__/triple-tap.test.ts — jendela triple-tap 2500 ms (FIX-DEMO:
+// lib/__tests__/triple-tap.test.ts — jendela triple-tap 2500 ms:
 // jendela 1500 ms terlalu ketat, ketukan tempo normal tidak membuka PIN).
 import { describe, expect, it } from 'vitest';
 import { TRIPLE_TAP_WINDOW_MS, isTripleTap, recordTap } from '../tripleTap';

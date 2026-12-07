@@ -3,9 +3,10 @@
  * app/scan/page.tsx — alur scan nota FOTO SAJA (tanpa OCR):
  *
  * name (nama karyawan wajib diisi dulu)
- *   -> capture (kamera belakang / galeri)
+ *   -> capture (kamera belakang / galeri) + AUTO-CROP otomatis
+ *      (OpenCV.js deteksi area nota; gagal = foto asli utuh + catatan jujur)
  *   -> selfie (kamera depan, otomatis; gagal = pakai foto profil / "tidak tersedia", scan tetap jalan)
- *   -> edit (putar, brightness/contrast, grayscale, sharpen, crop drag-select)
+ *   -> edit (putar, brightness/contrast, grayscale, sharpen + tombol "Pakai foto asli" = undo crop otomatis)
  *   -> review (draf kosong — staff ketik total manual, lalu pop-up "Cek Lagi")
  *   -> pop-up "Cek Lagi" -> Simpan Nota (satu-satunya jalur simpan)
  *   -> done (nomor nota + ringkasan)
@@ -13,19 +14,30 @@
  * TIDAK ADA OCR di alur ini (perintah user 14:06 WIB 6 Des 2026): hasil
  * scan adalah FOTO nota itu sendiri. lib/ocr.ts tetap ada tapi hanya
  * dipakai untuk util canvas murni (preprocessImage/compressImage/
- * cropImage/makeThumbnail) — runOcr/parseReceiptText TIDAK pernah dipanggil
- * di sini, dan TIDAK ADA record OcrJob yang dibuat.
+ * makeThumbnail) — runOcr/parseReceiptText TIDAK pernah dipanggil di sini,
+ * dan TIDAK ADA record OcrJob yang dibuat.
  *
- * Simpan: ReceiptImage (foto asli terkompresi, putar/kontras/crop sudah
- * diterapkan) + Receipt + [bila transfer/QRIS] ReceiptImage kedua sebagai
- * bukti (Receipt.buktiImageId) + CashTransaction via applySale (tunai:
- * kas += total, BUKAN diterima; transfer/QRIS: kas fisik += 0) + audit log.
+ * TIDAK ADA crop manual (dihapus batch "SIMPEL + OTOMATIS" 7 Des 2026):
+ * CropSelector drag-select sudah dihapus; satu-satunya crop adalah
+ * auto-crop OpenCV di lib/autocrop.ts, dengan tombol "Pakai foto asli"
+ * sebagai undo satu ketuk di langkah edit.
+ *
+ * TIDAK ADA foto demo di halaman ini: tombol foto demo sudah dihapus;
+ * foto demo tetap ada di public/demo/tasik-jaya.jpg HANYA sebagai
+ * fixture uji (e2e autocrop).
+ *
+ * Simpan TUNAI SAJA: Receipt + ReceiptImage (foto terkompresi, crop
+ * otomatis + putar/kontras sudah diterapkan) + CashTransaction via
+ * applySale tunai (kas += total; kembalian = diterima - total) + audit
+ * log. TIDAK ADA cabang transfer/QRIS dan TIDAK ADA bukti kedua
+ * (Receipt.buktiImageId) di alur ini — kontrak dengan ScanReview: draft
+ * selalu { metode: 'tunai', total, diterima }.
  * IdempotencyKey per sesi scan + tombol disabled saat menyimpan mencegah
  * double-submit.
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowLeft, Camera, CheckCircle2, Crop, RotateCw, ScanLine, ShieldAlert, Sparkles, User as UserIcon } from 'lucide-react';
+import { ArrowLeft, Camera, CheckCircle2, RotateCw, ScanLine, ShieldAlert, User as UserIcon } from 'lucide-react';
 import CameraCapture from '@/components/CameraCapture';
 import ScanReview, { type ReceiptDraft, type SelfieStatus } from '@/components/ScanReview';
 import WaShareButton from '@/components/WaShareButton';
@@ -34,118 +46,14 @@ import { getCurrentUser } from '@/lib/auth';
 import { addRecord, db, DuplicateIdempotencyKeyError, logAudit, newId } from '@/lib/db';
 import { formatIDR, tanggalWIB } from '@/lib/format';
 import { applySale, nextReceiptNumber } from '@/lib/ledger';
-import { compressImage, cropImage, makeThumbnail, preprocessImage } from '@/lib/ocr';
+import { compressImage, makeThumbnail, preprocessImage } from '@/lib/ocr';
+import { autoCropReceipt } from '@/lib/autocrop';
 import type { CashTransaction, Receipt, ReceiptImage, User } from '@/lib/types';
 
 type Step = 'name' | 'capture' | 'selfie' | 'edit' | 'review' | 'done';
 
-interface CropRect {
-  x0: number;
-  y0: number;
-  x1: number;
-  y1: number;
-}
-
-/** Pilih area persegi dengan drag di atas pratinjau foto (mouse + sentuh). */
-function CropSelector({
-  src,
-  onApply,
-}: {
-  src: string;
-  onApply: (rect: { x: number; y: number; width: number; height: number }) => void;
-}) {
-  const boxRef = useRef<HTMLDivElement>(null);
-  const imgRef = useRef<HTMLImageElement>(null);
-  const [sel, setSel] = useState<CropRect | null>(null);
-  const [dragging, setDragging] = useState(false);
-
-  const point = (e: React.PointerEvent) => {
-    const box = boxRef.current?.getBoundingClientRect();
-    if (!box) return { x: 0, y: 0 };
-    return { x: e.clientX - box.left, y: e.clientY - box.top };
-  };
-
-  const onDown = (e: React.PointerEvent) => {
-    (e.target as HTMLElement).setPointerCapture(e.pointerId);
-    const p = point(e);
-    setSel({ x0: p.x, y0: p.y, x1: p.x, y1: p.y });
-    setDragging(true);
-  };
-  const onMove = (e: React.PointerEvent) => {
-    if (!dragging || !sel) return;
-    const p = point(e);
-    setSel({ ...sel, x1: p.x, y1: p.y });
-  };
-  const onUp = () => setDragging(false);
-
-  const apply = () => {
-    const img = imgRef.current;
-    const box = boxRef.current;
-    if (!img || !box || !sel) return;
-    const dispW = box.clientWidth;
-    const dispH = box.clientHeight;
-    const scaleX = img.naturalWidth / dispW;
-    const scaleY = img.naturalHeight / dispH;
-    const x = Math.min(sel.x0, sel.x1) * scaleX;
-    const y = Math.min(sel.y0, sel.y1) * scaleY;
-    const w = Math.abs(sel.x1 - sel.x0) * scaleX;
-    const h = Math.abs(sel.y1 - sel.y0) * scaleY;
-    if (w < 20 || h < 20) return;
-    onApply({ x, y, width: w, height: h });
-    setSel(null);
-  };
-
-  const rect =
-    sel !== null
-      ? {
-          left: Math.min(sel.x0, sel.x1),
-          top: Math.min(sel.y0, sel.y1),
-          width: Math.abs(sel.x1 - sel.x0),
-          height: Math.abs(sel.y1 - sel.y0),
-        }
-      : null;
-
-  return (
-    <div>
-      <div
-        ref={boxRef}
-        onPointerDown={onDown}
-        onPointerMove={onMove}
-        onPointerUp={onUp}
-        style={{ position: 'relative', touchAction: 'none', cursor: 'crosshair', userSelect: 'none' }}
-      >
-        <img ref={imgRef} src={src} alt="Pratinjau foto nota" style={{ width: '100%', display: 'block', borderRadius: 12, border: '1px solid var(--border)' }} draggable={false} />
-        {rect && (
-          <div
-            style={{
-              position: 'absolute',
-              left: rect.left,
-              top: rect.top,
-              width: rect.width,
-              height: rect.height,
-              border: '2px solid #22c55e',
-              background: 'rgba(34,197,94,0.15)',
-              pointerEvents: 'none',
-            }}
-          />
-        )}
-      </div>
-      <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-        Seret di atas foto untuk memilih area nota, lalu tekan Terapkan Crop.
-      </p>
-      <div className="row" style={{ marginTop: 8 }}>
-        <Btn variant="outline" onClick={apply} disabled={!sel}>
-          <Crop size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Terapkan Crop
-        </Btn>
-        {sel && (
-          <Btn variant="ghost" onClick={() => setSel(null)}>
-            Batalkan Pilihan
-          </Btn>
-        )}
-      </div>
-    </div>
-  );
-}
+/** Status auto-crop foto yang baru diambil. */
+type AutoCropStatus = 'idle' | 'detecting' | 'done' | 'failed';
 
 /** Ukuran byte kira-kira dari sebuah dataUrl base64. */
 function dataUrlSizeBytes(dataUrl: string): number {
@@ -153,7 +61,7 @@ function dataUrlSizeBytes(dataUrl: string): number {
   return Math.round((b64.length * 3) / 4);
 }
 
-/** Draf kosong untuk review: tanpa item, total 0 — staff ketik manual. */
+/** Draf kosong untuk review: tanpa item, total 0 — staff ketik manual. Tunai saja. */
 function emptyDraft(): ReceiptDraft {
   return {
     toko: '',
@@ -164,7 +72,6 @@ function emptyDraft(): ReceiptDraft {
     total: 0,
     metode: 'tunai',
     diterima: 0,
-    buktiDataUrl: null,
   };
 }
 
@@ -176,6 +83,13 @@ export default function ScanPage() {
    * di nota sebagai staffNama (bukan user.nama). */
   const [staffNama, setStaffNama] = useState('');
   const [originalPhoto, setOriginalPhoto] = useState<string | null>(null);
+  /** Foto asli SEBELUM crop otomatis — untuk tombol "Pakai foto asli" (undo). */
+  const [preCropPhoto, setPreCropPhoto] = useState<string | null>(null);
+  const [autoCropStatus, setAutoCropStatus] = useState<AutoCropStatus>('idle');
+  /** true bila foto yang tampil saat ini adalah hasil crop otomatis. */
+  const [autoCropped, setAutoCropped] = useState(false);
+  /** Catatan jujur satu baris bila deteksi gagal (null bila sukses/belum jalan). */
+  const [autoCropNote, setAutoCropNote] = useState<string | null>(null);
   const [selfie, setSelfie] = useState<string | null>(null);
   const [selfieStatus, setSelfieStatus] = useState<SelfieStatus>('tidak-tersedia');
   const [rotation, setRotation] = useState(0);
@@ -191,15 +105,16 @@ export default function ScanPage() {
   /** Nota + foto yang baru disimpan — untuk tombol WA di layar sukses. */
   const [savedReceipt, setSavedReceipt] = useState<Receipt | null>(null);
   const [savedFotoDataUrl, setSavedFotoDataUrl] = useState<string | null>(null);
-  const [savedBuktiDataUrl, setSavedBuktiDataUrl] = useState<string | null>(null);
   const sessionKeyRef = useRef<string>('');
   const savingRef = useRef(false);
+  /** Penanda sesi capture — hasil auto-crop basi (foto sudah diganti) diabaikan. */
+  const captureSeqRef = useRef(0);
 
   useEffect(() => {
     setUser(getCurrentUser());
   }, []);
 
-  /** Layar sukses: muat nota + foto/bukti tersimpan untuk tombol WA. */
+  /** Layar sukses: muat nota + foto tersimpan untuk tombol WA. */
   useEffect(() => {
     if (step !== 'done' || !savedId) return;
     let hidup = true;
@@ -211,11 +126,6 @@ export default function ScanPage() {
         if (!hidup) return;
         setSavedReceipt(receipt);
         setSavedFotoDataUrl(images.find((im) => im.id === receipt.imageId)?.dataUrl ?? null);
-        setSavedBuktiDataUrl(
-          receipt.buktiImageId
-            ? (images.find((im) => im.id === receipt.buktiImageId)?.dataUrl ?? null)
-            : null,
-        );
       } catch {
         // Tombol WA tidak muncul bila muat gagal — nota tetap tersimpan.
       }
@@ -229,6 +139,10 @@ export default function ScanPage() {
     setStep('name');
     setStaffNama('');
     setOriginalPhoto(null);
+    setPreCropPhoto(null);
+    setAutoCropStatus('idle');
+    setAutoCropped(false);
+    setAutoCropNote(null);
     setSelfie(null);
     setSelfieStatus('tidak-tersedia');
     setRotation(0);
@@ -240,14 +154,45 @@ export default function ScanPage() {
     setSavedId(null);
     setSavedReceipt(null);
     setSavedFotoDataUrl(null);
-    setSavedBuktiDataUrl(null);
     sessionKeyRef.current = '';
   }, []);
 
+  /**
+   * Foto diambil -> langsung ke selfie (tidak diblokir deteksi), sementara
+   * auto-crop jalan di latar belakang. Hasil crop menggantikan foto yang
+   * tampil; bila deteksi gagal, foto asli utuh tetap dipakai + catatan
+   * jujur satu baris di langkah edit. autoCropReceipt() tidak pernah
+   * throw — fallback selalu foto asli.
+   */
   const handleCapture = (dataUrl: string) => {
     sessionKeyRef.current = newId('scan');
+    const seq = captureSeqRef.current + 1;
+    captureSeqRef.current = seq;
+    setPreCropPhoto(dataUrl);
     setOriginalPhoto(dataUrl);
+    setAutoCropStatus('detecting');
+    setAutoCropped(false);
+    setAutoCropNote(null);
     setStep('selfie');
+    void autoCropReceipt(dataUrl)
+      .then((res) => {
+        if (captureSeqRef.current !== seq) return; // foto sudah diganti
+        if (res.cropped) {
+          setOriginalPhoto(res.dataUrl);
+          setAutoCropped(true);
+          setAutoCropStatus('done');
+        } else {
+          console.warn('[auto-crop] gagal:', res.reason);
+          setAutoCropStatus('failed');
+          setAutoCropNote('Area nota tidak terdeteksi — foto asli dipakai');
+        }
+      })
+      .catch(() => {
+        console.warn('[auto-crop] gagal: exception tak terduga');
+        if (captureSeqRef.current !== seq) return;
+        setAutoCropStatus('failed');
+        setAutoCropNote('Area nota tidak terdeteksi — foto asli dipakai');
+      });
   };
 
   const handleSelfie = async (dataUrl: string) => {
@@ -273,40 +218,17 @@ export default function ScanPage() {
     setStep('edit');
   };
 
-  const handleDemoPhoto = async () => {
-    try {
-      const res = await fetch('/demo/tasik-jaya.jpg');
-      if (!res.ok) throw new Error('Foto demo tidak ditemukan');
-      const blob = await res.blob();
-      const reader = new FileReader();
-      reader.onload = () => {
-        sessionKeyRef.current = newId('scan');
-        setOriginalPhoto(String(reader.result));
-        setRotation(70);
-        setGrayscale(true);
-        setSharpen(true);
-        setStep('selfie');
-        push('Foto demo TASIK JAYA dimuat. Foto ini miring ~70° — putaran sudah disetel, selfie tetap diminta.', 'info');
-      };
-      reader.readAsDataURL(blob);
-    } catch (e) {
-      push(e instanceof Error ? e.message : 'Gagal memuat foto demo.', 'error');
-    }
-  };
-
-  const handleCrop = async (rect: { x: number; y: number; width: number; height: number }) => {
-    if (!originalPhoto) return;
-    try {
-      const cropped = await cropImage(originalPhoto, rect);
-      setOriginalPhoto(cropped);
-      push('Crop diterapkan.', 'success');
-    } catch (e) {
-      push(e instanceof Error ? e.message : 'Crop gagal.', 'error');
-    }
+  /** Undo crop otomatis satu ketuk: kembali ke foto asli sebelum crop. BUKAN crop manual. */
+  const handleUseOriginalPhoto = () => {
+    if (!preCropPhoto) return;
+    setOriginalPhoto(preCropPhoto);
+    setAutoCropped(false);
+    setAutoCropNote(null);
+    push('Crop otomatis dibatalkan — foto asli dipakai.', 'info');
   };
 
   /**
-   * Lanjut ke isi total: terapkan putar/kontras/crop ke foto (canvas murni,
+   * Lanjut ke isi total: terapkan putar/kontras ke foto (canvas murni,
    * BUKAN pembaca teks) lalu ke layar review dengan draf kosong. Bila
    * preprocessing gagal, pakai foto asli — alur tetap jalan.
    */
@@ -330,6 +252,13 @@ export default function ScanPage() {
     }
   };
 
+  /**
+   * Simpan TUNAI SAJA (kontrak dengan ScanReview: draft selalu
+   * { metode: 'tunai', total, diterima }, tanpa bukti transfer).
+   * applySale tunai: kas += total, kembalian = diterima - total.
+   * Gate pop-up "Cek Lagi" ada di ScanReview (di luar file ini) dan tetap
+   * memblokir simpan bila angka kosong/tidak cocok — tidak disentuh.
+   */
   const handleSave = async (draft: ReceiptDraft) => {
     if (!user || !originalPhoto || savingRef.current) return;
     savingRef.current = true;
@@ -342,8 +271,8 @@ export default function ScanPage() {
       const existing = await db.receipts.where('nomor').startsWith(prefix).toArray();
       const nomor = nextReceiptNumber(now, existing.map((r) => r.nomor));
 
-      const diterima = draft.metode === 'tunai' ? draft.diterima : draft.total;
-      const saleTx = applySale({ total: draft.total, diterima, metode: draft.metode });
+      const diterima = draft.diterima;
+      const saleTx = applySale({ total: draft.total, diterima, metode: 'tunai' });
 
       const receiptId = newId('rcp');
       const compressed = await compressImage(originalPhoto, 1600, 0.82);
@@ -361,25 +290,6 @@ export default function ScanPage() {
         isDemo: false,
       };
 
-      // Bukti transfer/QRIS (bila ada): ReceiptImage kedua + Receipt.buktiImageId.
-      let buktiImageId: string | undefined;
-      if (draft.buktiDataUrl) {
-        const buktiCompressed = await compressImage(draft.buktiDataUrl, 1600, 0.82);
-        buktiImageId = newId('img');
-        const buktiImage: ReceiptImage = {
-          id: buktiImageId,
-          idempotencyKey: `${sessionKey}_bukti`,
-          receiptId,
-          dataUrl: buktiCompressed,
-          mime: 'image/jpeg',
-          sizeBytes: dataUrlSizeBytes(buktiCompressed),
-          createdBy: user.id,
-          createdAt: nowIso,
-          isDemo: false,
-        };
-        await addRecord('receiptImages', buktiImage);
-      }
-
       const receipt: Receipt = {
         id: receiptId,
         idempotencyKey: `${sessionKey}_receipt`,
@@ -396,16 +306,15 @@ export default function ScanPage() {
         })),
         ongkir: draft.ongkir,
         total: draft.total,
-        metode: draft.metode,
-        diterima: draft.metode === 'tunai' ? diterima : undefined,
-        kembalian: draft.metode === 'tunai' ? diterima - draft.total : undefined,
+        metode: 'tunai',
+        diterima,
+        kembalian: diterima - draft.total,
         status: 'lunas',
         sumber: 'scan',
         staffId: user.id,
         staffNama: staffNama.trim(),
         staffFotoUrl: selfie ?? undefined,
         imageId,
-        buktiImageId,
         verificationStatus: 'belum_diverifikasi',
         createdBy: user.id,
         createdAt: nowIso,
@@ -442,11 +351,11 @@ export default function ScanPage() {
 
       await logAudit('receipt.create', 'receipt', user.id, {
         entitasId: receiptId,
-        detail: `Nota ${nomor} — ${formatIDR(draft.total)} (${draft.metode}), scan oleh ${staffNama.trim()}`,
+        detail: `Nota ${nomor} — ${formatIDR(draft.total)} (tunai), scan oleh ${staffNama.trim()}`,
       });
       await logAudit('sale.create', 'cash_transaction', user.id, {
         entitasId: cashTx.id,
-        detail: `Penjualan ${nomor} — ${formatIDR(draft.total)} (${draft.metode})`,
+        detail: `Penjualan ${nomor} — ${formatIDR(draft.total)} (tunai)`,
       });
 
       setSavedNomor(nomor);
@@ -527,28 +436,14 @@ export default function ScanPage() {
       )}
 
       {step === 'capture' && (
-        <>
-          <CameraCapture
-            facingMode="environment"
-            title="Pindai Nota"
-            subtitle="Arahkan kamera ke nota • Nota TJ Kasir"
-            captureLabel="Ambil Foto Nota"
-            onCapture={handleCapture}
-            onCancel={() => setStep('name')}
-          />
-          <GlassCard className="hero-card">
-            <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
-              <Sparkles size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
-              <p className="muted" style={{ fontSize: 13, margin: 0, flex: 1 }}>
-                Belum ada nota? Coba foto demo TASIK JAYA (tulisan tangan miring + watermark). Foto ini miring ~70° —
-                putaran sudah disetel, selfie tetap diminta.
-              </p>
-              <Btn variant="outline" onClick={handleDemoPhoto}>
-                Pakai Foto Demo TASIK JAYA
-              </Btn>
-            </div>
-          </GlassCard>
-        </>
+        <CameraCapture
+          facingMode="environment"
+          title="Pindai Nota"
+          subtitle="Arahkan kamera ke nota • Nota TJ Kasir"
+          captureLabel="Ambil Foto Nota"
+          onCapture={handleCapture}
+          onCancel={() => setStep('name')}
+        />
       )}
 
       {step === 'selfie' && (
@@ -565,6 +460,11 @@ export default function ScanPage() {
                 </span>
               </p>
             </div>
+            {autoCropStatus === 'detecting' && (
+              <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
+                Mendeteksi area nota… Foto tetap bisa dilanjutkan; hasil crop dipakai di langkah edit.
+              </p>
+            )}
           </GlassCard>
           <CameraCapture
             facingMode="user"
@@ -586,12 +486,41 @@ export default function ScanPage() {
             <div>
               <h2 className="section-title">Perbaiki Foto Sebelum Disimpan</h2>
               <p className="muted" style={{ fontSize: 13 }}>
-                Putar bila nota miring, naikkan kontras bila tulisan pudar, atau crop ke area nota. Perbaikan ini
-                diterapkan ke foto yang disimpan.
+                Area nota sudah dipotong otomatis saat foto diambil. Putar bila nota miring, naikkan kontras bila
+                tulisan pudar. Perbaikan ini diterapkan ke foto yang disimpan.
               </p>
             </div>
 
-            <CropSelector src={originalPhoto} onApply={handleCrop} />
+            <img
+              src={originalPhoto}
+              alt="Pratinjau foto nota"
+              style={{ width: '100%', display: 'block', borderRadius: 12, border: '1px solid var(--border)' }}
+            />
+            {autoCropStatus === 'detecting' && (
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                Mendeteksi area nota…
+              </p>
+            )}
+            {autoCropStatus === 'done' && autoCropped && (
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                Area nota terdeteksi — foto sudah dipotong otomatis.
+              </p>
+            )}
+            {autoCropStatus === 'failed' && autoCropNote && (
+              <p className="muted" style={{ fontSize: 12, margin: 0 }}>
+                {autoCropNote}
+              </p>
+            )}
+            {autoCropped && preCropPhoto && (
+              <div className="row" style={{ flexWrap: 'wrap' }}>
+                <Btn variant="outline" onClick={handleUseOriginalPhoto}>
+                  Pakai foto asli
+                </Btn>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  Batalkan crop otomatis — kembali ke foto asli utuh.
+                </span>
+              </div>
+            )}
 
             <div style={{ display: 'grid', gap: 12, gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))' }}>
               <label className="field">
@@ -629,7 +558,7 @@ export default function ScanPage() {
                 <input type="checkbox" checked={sharpen} onChange={(e) => setSharpen(e.target.checked)} /> Tajamkan
               </label>
               <span className="muted" style={{ fontSize: 12 }}>
-                Pratinjau di atas menampilkan foto asli; putar/kontras diterapkan saat lanjut ke isi total.
+                Pratinjau di atas menampilkan foto hasil crop; putar/kontras diterapkan saat lanjut ke isi total.
               </span>
             </div>
 
@@ -677,7 +606,7 @@ export default function ScanPage() {
               <WaShareButton
                 receipt={savedReceipt}
                 fotoNotaDataUrl={savedFotoDataUrl}
-                buktiDataUrl={savedBuktiDataUrl}
+                buktiDataUrl={null}
                 staffNama={staffNama.trim()}
               />
             ) : null}

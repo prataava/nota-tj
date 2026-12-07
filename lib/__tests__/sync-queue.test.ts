@@ -107,11 +107,12 @@ describe('V5-B2 — addRecord mengantrekan syncQueue dalam transaksi yang sama',
     expect(await db.syncQueue.count()).toBe(1);
   });
 
-  it('record demo mengantre dengan isDemo true (ikut terhapus clearDemoData)', async () => {
-    const { clearDemoData } = await import('../db');
-    await addRecord('receipts', { ...receipt('r-demo'), isDemo: true });
+  it('record lama ber-flag isDemo true tetap mengantre & TIDAK dihapus (flag legacy diabaikan)', async () => {
+    // Mode demo dihapus — tidak ada lagi penghapusan massal. Record lama
+    // dengan isDemo true diperlakukan sebagai data biasa.
+    await addRecord('receipts', { ...receipt('r-legacy'), isDemo: true });
     expect((await db.syncQueue.toArray())[0]!.isDemo).toBe(true);
-    await clearDemoData();
-    expect(await db.syncQueue.count()).toBe(0);
+    expect(await db.receipts.count()).toBe(1);
+    expect(await db.syncQueue.count()).toBe(1);
   });
 });
