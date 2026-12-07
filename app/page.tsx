@@ -2,19 +2,28 @@
 /**
  * app/page.tsx — dashboard BOS vs STAFF (agen builder B1).
  *
- * - BOS (MONITORING-ONLY, rombak 6 Des 2026): HANYA memantau, read-only.
- *   Layout atas ke bawah: ringkasan uang (TOTAL UANG DI TOKO + kas utama /
- *   dana kembalian / kas kecil + penjualan tunai/transfer/QRIS + pengeluaran
- *   + total ke bos + jumlah transaksi) → antrian verifikasi (nota
- *   'belum_diverifikasi': thumbnail foto asli + ringkasan digital + total +
- *   nama staff + tombol Terima / Minta Perbaiki, logika sama dengan
- *   app/nota/[id]/page.tsx) → performa per staff → aktivitas terbaru →
- *   laporan (tautan ke /laporan, /kas, /aktivitas). TIDAK ADA tombol
- *   operasional di dashboard bos (tanpa Scan / Catat Penjualan / Ambil
- *   Uang / tambah-edit); operasional hanya lewat halaman staff. Yang
- *   tetap boleh bos: Terima / Minta Perbaiki, ganti PIN, pengaturan.
- * - STAFF: HANYA data sendiri (filter by createdBy / receipt.staffId =
- *   user saat ini). TIDAK ADA total uang toko, saldo kas, atau total ke bos.
+ * - BOS (MONITORING-ONLY, rombak 6 Des 2026; ROMBAK TOTAL 7 Des 2026):
+ *   HANYA memantau, read-only. Identitas MENONJOL di atas (perisai emas
+ *   "Dashboard Bos", aksen amber #f59e0b — beda dari staff yang hijau).
+ *   Layout atas ke bawah: banner bos → hero TOTAL UANG DI TOKO → "Uang di
+ *   Toko" (kas utama / dana kembalian / kas kecil + sudah ke bos) →
+ *   "Penjualan hari ini" (tunai/transfer/QRIS + pengeluaran, catatan lama)
+ *   → antrian verifikasi (nota 'belum_diverifikasi': thumbnail foto asli +
+ *   ringkasan digital + total + nama staff + tombol Terima / Minta
+ *   Perbaiki, logika sama dengan app/nota/[id]/page.tsx) → performa
+ *   per staff (Saep, Imam, Pian SELALU tampil — yang belum jualan Rp 0)
+ *   → aktivitas terbaru → laporan (tautan ke /laporan, /kas, /aktivitas).
+ *   TIDAK ADA tombol operasional di dashboard bos (tanpa Scan / Catat
+ *   Penjualan / Ambil Uang / tambah-edit); operasional hanya lewat halaman
+ *   staff. Yang tetap boleh bos: Terima / Minta Perbaiki, ganti PIN,
+ *   pengaturan.
+ * - STAFF (ROMBAK TOTAL 7 Des 2026): identitas MENONJOL di atas (foto +
+ *   nama besar "Dashboard Staff", aksen hijau). Urutan: Scan Nota (tombol
+ *   besar paling atas) → Penjualan Saya Hari Ini → Nota Saya → Aktivitas
+ *   Saya → Aksi Cepat → Tanya Bos (jalan pintas chat WA ke bos).
+ *   HANYA data sendiri (filter by createdBy / receipt.staffId = user saat
+ *   ini). TIDAK ADA total uang toko, saldo kas, total ke bos, atau data
+ *   staff lain dalam bentuk apa pun (angka, nama, maupun hitungan).
  * - Shortcut PIN Mode Bos tersembunyi: Nav mengirim event
  *   'nota-tj:bos-pin-request' saat logo diketuk 3x (AppShell) — PinPad
  *   global tinggal di AppShell (FIX-PIN, BUG 2), jadi dialog terbuka dari
@@ -39,6 +48,7 @@ import {
   HandCoins,
   Landmark,
   LogOut,
+  MessageCircle,
   MessageSquareWarning,
   MinusCircle,
   PiggyBank,
@@ -46,6 +56,7 @@ import {
   QrCode,
   Receipt,
   ScanLine,
+  ShieldCheck,
   ShoppingCart,
   Users,
   Wallet,
@@ -54,6 +65,8 @@ import { db, logAudit } from '@/lib/db';
 import { computeBalances, type Balances } from '@/lib/ledger';
 import { isTripleTap, recordTap } from '@/lib/tripleTap';
 import { getCurrentUser, setRole } from '@/lib/auth';
+import { buildWaUrl, getBossWaNumber } from '@/lib/wa';
+import { STAFF_NAMES, staffKey } from '@/lib/staff';
 import { formatIDR, formatTanggalWIB, formatTanggalWaktuWIB, tanggalWIB } from '@/lib/format';
 import { AnimatedNumber, Badge, Btn, GlassCard, Modal, Skeleton, Toast, useToast } from '@/components/ui';
 import type { CashTransaction, Receipt as ReceiptRecord, Role, User } from '@/lib/types';
@@ -381,6 +394,19 @@ export default function DashboardPage() {
   const titleTapsRef = useRef<number[]>([]);
   // Antrian verifikasi (BOS): thumbnail foto asli per nota menunggu.
   const [pendingImages, setPendingImages] = useState<Record<string, string>>({});
+  // Nomor WA bos (untuk jalan pintas "Chat Bos" di dashboard staff) —
+  // dibaca dari settings (lib/wa.ts), fallback nomor default di sana.
+  const [bossWaNumber, setBossWaNumber] = useState('');
+  const bossWaUrl = useMemo(
+    () =>
+      bossWaNumber
+        ? buildWaUrl(
+            bossWaNumber,
+            `Halo Ibu, saya ${user?.nama ?? 'staff'} — mau tanya soal nota.`,
+          )
+        : '',
+    [bossWaNumber, user?.nama],
+  );
   // Target modal "Minta Perbaiki" + catatan + status verifikasi berjalan.
   const [fixTarget, setFixTarget] = useState<ReceiptRecord | null>(null);
   const [fixNote, setFixNote] = useState('');
@@ -402,6 +428,9 @@ export default function DashboardPage() {
         setReceipts(allReceipts);
         setUsers(allUsers);
         setBalances(computeBalances(allTxs));
+        // Nomor WA bos untuk jalan pintas chat (dashboard staff) — gagal
+        // baca tidak menghalangi dashboard, tombol WA tinggal tidak tampil.
+        void getBossWaNumber().then(setBossWaNumber);
         // Thumbnail foto asli HANYA untuk nota yang menunggu verifikasi —
         // satu lookup kecil by id (bulkGet), bukan fetch semua gambar.
         const pendingImageIds = allReceipts
@@ -445,16 +474,26 @@ export default function DashboardPage() {
     [txs, receipts, users],
   );
 
-  /** Performa staff (BOS): penjualan per staff pada tanggal kerja aktif. */
+  /**
+   * Performa staff (BOS): penjualan per staff pada tanggal kerja aktif.
+   * Ketiga karyawan toko (Saep, Imam, Pian — lib/staff.ts) SELALU tampil,
+   * termasuk yang belum ada penjualan (Rp 0, bukan hilang). Penjualan
+   * digabung per NAMA staff (bukan id), supaya nota lama dengan nama yang
+   * sama tetap masuk ke baris yang benar; nama di luar daftar (mis. data
+   * lama) tetap tampil sebagai baris sendiri. Total = jumlah semua baris.
+   */
   const staffPerf = useMemo(() => {
     const byReceipt = new Map(receipts.map((r) => [r.id, r]));
     const map = new Map<string, { nama: string; total: number; count: number }>();
+    for (const n of STAFF_NAMES) {
+      map.set(staffKey(n), { nama: n, total: 0, count: 0 });
+    }
     for (const tx of dayInfo.txs) {
       if (tx.type !== 'sale') continue;
       const receipt = tx.relatedReceiptId ? byReceipt.get(tx.relatedReceiptId) : undefined;
-      const key = receipt?.staffId ?? tx.createdBy;
       const nama =
         receipt?.staffNama ?? users.find((u) => u.id === tx.createdBy)?.nama ?? tx.createdBy;
+      const key = staffKey(nama);
       const cur = map.get(key) ?? { nama, total: 0, count: 0 };
       cur.total += tx.saleTotal ?? 0;
       cur.count += 1;
@@ -609,10 +648,7 @@ export default function DashboardPage() {
           <h1 className="page-title" onClick={handleTitleTap} style={{ whiteSpace: 'nowrap' }}>
             Nota TJ
           </h1>
-          <p className="page-sub">
-            store cash app · {role === 'BOS' ? 'Mode Bos' : 'Staff'} · {user?.nama ?? ''}
-            {role === 'BOS' ? '' : ''}
-          </p>
+          <p className="page-sub">store cash app · Toko Tasik Jaya</p>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 'none', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
           {role === 'BOS' ? (
@@ -683,8 +719,55 @@ export default function DashboardPage() {
 
       {role === 'BOS' ? (
         <>
-          <GlassCard accent className="hero-card">
-            <span className="hero-label">
+          {/* Identitas BOS — MENONJOL, aksen emas/amber (beda dari staff
+              yang hijau): perisai + "Dashboard Bos". */}
+          <div
+            className="glass-panel stat-card"
+            style={{
+              borderColor: 'rgba(245, 158, 11, 0.45)',
+              background: 'rgba(245, 158, 11, 0.10)',
+            }}
+          >
+            <div className="row" style={{ gap: 14, alignItems: 'flex-start' }}>
+              <span
+                style={{
+                  width: 56,
+                  height: 56,
+                  flex: 'none',
+                  display: 'grid',
+                  placeItems: 'center',
+                  borderRadius: '50%',
+                  background: 'rgba(245, 158, 11, 0.16)',
+                  border: '1px solid rgba(245, 158, 11, 0.5)',
+                  color: '#f59e0b',
+                }}
+              >
+                <ShieldCheck size={30} />
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <span className="hero-label" style={{ color: '#f59e0b' }}>
+                  Dashboard Bos
+                </span>
+                <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>
+                  Bos · Toko Tasik Jaya
+                </div>
+                <p className="muted" style={{ fontSize: 13, margin: '2px 0 0' }}>
+                  Memantau saja — lihat uang toko dan nota staff, tanpa mengubah kas.
+                </p>
+              </div>
+              <Badge tone="warning">Mode Bos</Badge>
+            </div>
+          </div>
+
+          {/* Hero total uang toko — aksen emas. */}
+          <div
+            className="glass-panel hero-card"
+            style={{
+              borderColor: 'rgba(245, 158, 11, 0.45)',
+              background: 'rgba(245, 158, 11, 0.10)',
+            }}
+          >
+            <span className="hero-label" style={{ color: '#f59e0b' }}>
               <Wallet size={15} /> Total Uang di Toko
             </span>
             <div className="hero-value">
@@ -694,66 +777,79 @@ export default function DashboardPage() {
               Penjualan {dayInfo.label} {formatIDR(dayAgg.totalPenjualan)} ·{' '}
               {dayAgg.jumlahTransaksi} transaksi
             </p>
-          </GlassCard>
-
-          <div className="grid-cards">
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <Wallet size={15} /> Kas Utama
-              </span>
-              <div className="stat-value">{formatIDR(balances.utama)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <Coins size={15} /> Dana Kembalian
-              </span>
-              <div className="stat-value">{formatIDR(balances.kembalian)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <PiggyBank size={15} /> Kas Kecil
-              </span>
-              <div className="stat-value">{formatIDR(balances.kecil)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <HandCoins size={15} /> Sudah ke Bos
-              </span>
-              <div className="stat-value">{formatIDR(balances.totalKeBos)}</div>
-            </GlassCard>
           </div>
 
-          <div className="grid-cards">
-            <GlassCard className="stat-card">
-              {/* Label dipendekkan + nowrap agar tidak wrap 2 baris di tablet 820px (grid 4 kolom). */}
-              <span className="stat-label" style={{ whiteSpace: 'nowrap' }}>
-                <Banknote size={15} /> Tunai {dayInfo.label}
-              </span>
-              <div className="stat-value">{formatIDR(dayAgg.totalTunai)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <Landmark size={15} /> Transfer {dayInfo.label}
-              </span>
-              <div className="stat-value">{formatIDR(dayAgg.totalTransfer)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <QrCode size={15} /> QRIS {dayInfo.label}
-              </span>
-              <div className="stat-value">{formatIDR(dayAgg.totalQris)}</div>
-            </GlassCard>
-            <GlassCard className="stat-card">
-              <span className="stat-label">
-                <FileText size={15} /> Pengeluaran {dayInfo.label}
-              </span>
-              <div className="stat-value">{formatIDR(dayAgg.totalPengeluaran)}</div>
-            </GlassCard>
-          </div>
-          <p className="muted" style={{ fontSize: 13 }}>
-            Kembalian ke pelanggan {dayInfo.label}: {formatIDR(dayAgg.totalKembalianPelanggan)} ·
-            Jumlah transaksi {dayInfo.label}: {dayAgg.jumlahTransaksi}
-          </p>
+          <section>
+            <h2 className="section-title">Uang di Toko</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Saldo tiap tempat uang — ini uang yang dipegang toko sekarang.
+            </p>
+            <div className="grid-cards" style={{ marginTop: 10 }}>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <Wallet size={15} /> Kas Utama
+                </span>
+                <div className="stat-value">{formatIDR(balances.utama)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <Coins size={15} /> Dana Kembalian
+                </span>
+                <div className="stat-value">{formatIDR(balances.kembalian)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <PiggyBank size={15} /> Kas Kecil
+                </span>
+                <div className="stat-value">{formatIDR(balances.kecil)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <HandCoins size={15} /> Sudah ke Bos
+                </span>
+                <div className="stat-value">{formatIDR(balances.totalKeBos)}</div>
+              </GlassCard>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="section-title">Penjualan {dayInfo.label}</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Uang masuk {dayInfo.label.toLowerCase()}, dipisah menurut cara bayarnya —
+              termasuk catatan lama.
+            </p>
+            <div className="grid-cards" style={{ marginTop: 10 }}>
+              <GlassCard className="stat-card">
+                {/* Label dipendekkan + nowrap agar tidak wrap 2 baris di tablet 820px (grid 4 kolom). */}
+                <span className="stat-label" style={{ whiteSpace: 'nowrap' }}>
+                  <Banknote size={15} /> Tunai {dayInfo.label}
+                </span>
+                <div className="stat-value">{formatIDR(dayAgg.totalTunai)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <Landmark size={15} /> Transfer {dayInfo.label}
+                </span>
+                <div className="stat-value">{formatIDR(dayAgg.totalTransfer)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <QrCode size={15} /> QRIS {dayInfo.label}
+                </span>
+                <div className="stat-value">{formatIDR(dayAgg.totalQris)}</div>
+              </GlassCard>
+              <GlassCard className="stat-card">
+                <span className="stat-label">
+                  <FileText size={15} /> Pengeluaran {dayInfo.label}
+                </span>
+                <div className="stat-value">{formatIDR(dayAgg.totalPengeluaran)}</div>
+              </GlassCard>
+            </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
+              Kembalian ke pelanggan {dayInfo.label}: {formatIDR(dayAgg.totalKembalianPelanggan)} ·
+              Jumlah transaksi {dayInfo.label}: {dayAgg.jumlahTransaksi}
+            </p>
+          </section>
 
           <section>
             <div
@@ -769,8 +865,9 @@ export default function DashboardPage() {
               </Link>
             </div>
             <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              Nota yang belum diverifikasi — periksa foto asli vs nota digital, lalu Terima
-              atau Minta Perbaiki. Verifikasi tidak mengubah kas.
+              Nota baru dari staff yang belum diperiksa. Cocokkan foto asli dengan
+              tulisannya, lalu terima atau minta diperbaiki. Memeriksa nota tidak mengubah
+              uang kas.
             </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
               {pendingReceipts.length === 0 ? (
@@ -875,6 +972,10 @@ export default function DashboardPage() {
                 {staffPerf.rows.length} staff · total {formatIDR(staffPerf.total)}
               </span>
             </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Siapa jualan berapa {dayInfo.label.toLowerCase()} — Saep, Imam, dan Pian selalu
+              tampil di sini, walau belum ada yang terjual.
+            </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
               {staffPerf.rows.length === 0 ? (
                 <p className="muted">Belum ada penjualan {dayInfo.label.toLowerCase()}.</p>
@@ -886,7 +987,9 @@ export default function DashboardPage() {
                       <div style={{ flex: 1, minWidth: 0 }}>
                         <div style={{ fontWeight: 800 }}>{s.nama}</div>
                         <div className="muted" style={{ fontSize: 12.5 }}>
-                          Penjualan · {s.count} transaksi
+                          {s.count === 0
+                            ? 'Belum ada penjualan'
+                            : `Penjualan · ${s.count} transaksi`}
                         </div>
                         <div
                           style={{
@@ -901,7 +1004,7 @@ export default function DashboardPage() {
                             style={{
                               height: '100%',
                               width: `${staffPerf.max ? (s.total / staffPerf.max) * 100 : 0}%`,
-                              background: 'var(--accent)',
+                              background: '#f59e0b',
                               borderRadius: 999,
                             }}
                           />
@@ -930,6 +1033,9 @@ export default function DashboardPage() {
                 Lihat Semua
               </Link>
             </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Uang masuk dan keluar terbaru, lengkap dengan saldo sebelum dan sesudahnya.
+            </p>
             <div style={{ marginTop: 10 }}>
               <ActivityList rows={activityRows.slice(0, 8)} showBalance />
             </div>
@@ -941,8 +1047,7 @@ export default function DashboardPage() {
               Laporan
             </h2>
             <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              Pantau saja — laporan &amp; rekonsiliasi dihitung dari data yang sama, tanpa
-              mengubah kas.
+              Lihat ringkasan dan riwayat uang toko — hanya dibaca, tanpa mengubah kas.
             </p>
             <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
               <Link href="/laporan" className="btn btn-ghost">
@@ -960,6 +1065,35 @@ export default function DashboardPage() {
         </>
       ) : (
         <>
+          {/* Identitas STAFF — MENONJOL di atas, aksen hijau: foto + nama
+              besar + "Dashboard Staff". Hanya data sendiri yang tampil. */}
+          <GlassCard accent className="stat-card">
+            <div className="row" style={{ gap: 14, alignItems: 'center' }}>
+              {user?.fotoUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={user.fotoUrl}
+                  alt={user.nama}
+                  style={{ ...avatarStyle, width: 64, height: 64, fontSize: 22, objectFit: 'cover' }}
+                />
+              ) : (
+                <span style={{ ...avatarStyle, width: 64, height: 64, fontSize: 22 }}>
+                  {initials(user?.nama ?? '?')}
+                </span>
+              )}
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <span className="hero-label">Dashboard Staff</span>
+                <div style={{ fontSize: 22, fontWeight: 800, marginTop: 2 }}>
+                  {user?.nama ?? ''}
+                </div>
+                <p className="muted" style={{ fontSize: 13, margin: '2px 0 0' }}>
+                  Halo — ini halaman kerjamu. Yang tampil di sini hanya datamu sendiri.
+                </p>
+              </div>
+            </div>
+          </GlassCard>
+
+          {/* Aksi dulu — tombol besar paling atas. */}
           <GlassCard accent className="hero-card">
             <Link
               href="/scan"
@@ -969,7 +1103,7 @@ export default function DashboardPage() {
               <ScanLine size={28} /> SCAN NOTA
             </Link>
             <p className="muted" style={{ textAlign: 'center', fontSize: 13, marginTop: 10 }}>
-              Scan nota pembelian untuk catat transaksi
+              Foto nota, ketik total, simpan — selesai.
             </p>
           </GlassCard>
 
@@ -981,8 +1115,7 @@ export default function DashboardPage() {
               <AnimatedNumber value={myDayAgg.totalPenjualan} />
             </div>
             <p className="muted">
-              {myDayAgg.jumlahTransaksi} transaksi · tunai {formatIDR(myDayAgg.totalTunai)} ·
-              transfer {formatIDR(myDayAgg.totalTransfer)}
+              {myDayAgg.jumlahTransaksi} transaksi · tunai {formatIDR(myDayAgg.totalTunai)}
             </p>
             <Badge tone="success">Hanya untuk Anda</Badge>
           </GlassCard>
@@ -997,6 +1130,9 @@ export default function DashboardPage() {
                 Lihat Semua · {myReceipts.length} nota
               </Link>
             </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Nota yang kamu foto dan simpan — yang terbaru di atas.
+            </p>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 10 }}>
               {myReceipts.length === 0 ? (
                 <p className="muted">Belum ada nota Anda.</p>
@@ -1077,6 +1213,9 @@ export default function DashboardPage() {
                 Lihat Semua
               </Link>
             </div>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Catatan penjualanmu yang terbaru.
+            </p>
             <div style={{ marginTop: 10 }}>
               <ActivityList rows={myActivityRows.slice(0, 5)} showBalance={false} />
             </div>
@@ -1084,6 +1223,9 @@ export default function DashboardPage() {
 
           <section>
             <h2 className="section-title">Aksi Cepat</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Jalan pintas ke kerjaan yang sering dipakai.
+            </p>
             <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
               <Link href="/penjualan" className="btn btn-ghost">
                 <ShoppingCart size={18} /> Catat Penjualan
@@ -1091,6 +1233,25 @@ export default function DashboardPage() {
               <Link href="/nota" className="btn btn-ghost">
                 <Receipt size={18} /> Nota Saya
               </Link>
+            </div>
+          </section>
+
+          <section>
+            <h2 className="section-title">Tanya Bos</h2>
+            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+              Ada yang kurang jelas? Chat bos langsung lewat WhatsApp.
+            </p>
+            <div className="row" style={{ flexWrap: 'wrap', marginTop: 10 }}>
+              {bossWaUrl ? (
+                <a
+                  href={bossWaUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn-primary"
+                >
+                  <MessageCircle size={18} /> Chat Bos di WhatsApp
+                </a>
+              ) : null}
             </div>
           </section>
 

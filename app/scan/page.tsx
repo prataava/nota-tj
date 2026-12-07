@@ -2,7 +2,8 @@
 /**
  * app/scan/page.tsx — alur scan nota FOTO SAJA (tanpa OCR):
  *
- * name (nama karyawan wajib diisi dulu)
+ * name (nama karyawan wajib diisi dulu — quick-pick Saep / Imam / Pian,
+ *   satu ketuk langsung ke kamera; nama lain tetap bisa diketik manual)
  *   -> capture (kamera belakang / galeri) + AUTO-CROP otomatis
  *      (OpenCV.js deteksi area nota; gagal = foto asli utuh + catatan jujur)
  *   -> selfie (kamera depan, otomatis; gagal = pakai foto profil / "tidak tersedia", scan tetap jalan)
@@ -48,6 +49,7 @@ import { formatIDR, tanggalWIB } from '@/lib/format';
 import { applySale, nextReceiptNumber } from '@/lib/ledger';
 import { compressImage, makeThumbnail, preprocessImage } from '@/lib/ocr';
 import { autoCropReceipt } from '@/lib/autocrop';
+import { STAFF_NAMES } from '@/lib/staff';
 import type { CashTransaction, Receipt, ReceiptImage, User } from '@/lib/types';
 
 type Step = 'name' | 'capture' | 'selfie' | 'edit' | 'review' | 'done';
@@ -156,6 +158,16 @@ export default function ScanPage() {
     setSavedFotoDataUrl(null);
     sessionKeyRef.current = '';
   }, []);
+
+  /**
+   * Quick-pick nama karyawan (toko punya 3 karyawan: Saep, Imam, Pian).
+   * Satu ketuk = pilih nama + langsung lanjut ke kamera. BUKAN kunci —
+   * nama lain tetap bisa diketik manual di kolom bawah.
+   */
+  const pickStaff = (nama: string) => {
+    setStaffNama(nama);
+    setStep('capture');
+  };
 
   /**
    * Foto diambil -> langsung ke selfie (tidak diblokir deteksi), sementara
@@ -409,10 +421,30 @@ export default function ScanPage() {
             <div>
               <h2 className="section-title">Siapa yang scan?</h2>
               <p className="muted" style={{ fontSize: 13 }}>
-                Isi nama karyawan yang memfoto nota ini. Nama ini menempel di nota beserta foto muka, untuk
-                verifikasi bos.
+                Ketuk namamu — langsung lanjut ke kamera. Nama ini ditulis di nota, bersama
+                foto wajahmu, supaya bos tahu siapa yang scan.
               </p>
             </div>
+            {/* Quick-pick 3 karyawan toko — satu ketuk langsung ke kamera. */}
+            <div
+              style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(3, 1fr)' }}
+              role="group"
+              aria-label="Karyawan toko"
+            >
+              {STAFF_NAMES.map((nama) => (
+                <Btn
+                  key={nama}
+                  variant="outline"
+                  onClick={() => pickStaff(nama)}
+                  style={{ padding: '16px 8px', fontSize: 17 }}
+                >
+                  {nama}
+                </Btn>
+              ))}
+            </div>
+            <p className="muted" style={{ fontSize: 12, margin: 0, textAlign: 'center' }}>
+              atau ketik nama lain di bawah
+            </p>
             <TextInput
               label="Nama karyawan"
               value={staffNama}
@@ -452,17 +484,16 @@ export default function ScanPage() {
             <div className="row" style={{ gap: 10 }}>
               <UserIcon size={18} style={{ color: 'var(--accent)', flexShrink: 0 }} />
               <p style={{ fontSize: 14, margin: 0 }}>
-                <strong>Foto muka staff (otomatis).</strong>{' '}
+                <strong>Foto wajah kamu.</strong>{' '}
                 <span className="muted">
-                  Hadapkan kamera depan ke wajah {staffNama.trim() || 'staff'} sebagai bukti siapa yang scan. Foto ini
-                  terlampir di nota untuk verifikasi bos. Kalau gagal, scan tetap jalan — pakai foto profil, atau
-                  dicatat &quot;foto muka tidak tersedia&quot;.
+                  Hadapkan kamera depan ke wajahmu — jadi bukti siapa yang scan nota ini. Kalau gagal, scan tetap
+                  jalan — pakai foto profil, atau dicatat &quot;foto muka tidak tersedia&quot;.
                 </span>
               </p>
             </div>
             {autoCropStatus === 'detecting' && (
               <p className="muted" style={{ fontSize: 12, margin: '8px 0 0' }}>
-                Mendeteksi area nota… Foto tetap bisa dilanjutkan; hasil crop dipakai di langkah edit.
+                Lagi motong foto nota otomatis… kamu tetap bisa lanjut.
               </p>
             )}
           </GlassCard>
@@ -484,10 +515,9 @@ export default function ScanPage() {
         <GlassCard className="hero-card">
           <div className="stack">
             <div>
-              <h2 className="section-title">Perbaiki Foto Sebelum Disimpan</h2>
+              <h2 className="section-title">Rapikan Foto Nota</h2>
               <p className="muted" style={{ fontSize: 13 }}>
-                Area nota sudah dipotong otomatis saat foto diambil. Putar bila nota miring, naikkan kontras bila
-                tulisan pudar. Perbaikan ini diterapkan ke foto yang disimpan.
+                Foto nota sudah dipotong otomatis. Putar kalau nota miring, naikkan kontras kalau tulisan pudar.
               </p>
             </div>
 
@@ -498,7 +528,7 @@ export default function ScanPage() {
             />
             {autoCropStatus === 'detecting' && (
               <p className="muted" style={{ fontSize: 12, margin: 0 }}>
-                Mendeteksi area nota…
+                Lagi motong foto nota otomatis…
               </p>
             )}
             {autoCropStatus === 'done' && autoCropped && (
@@ -558,7 +588,7 @@ export default function ScanPage() {
                 <input type="checkbox" checked={sharpen} onChange={(e) => setSharpen(e.target.checked)} /> Tajamkan
               </label>
               <span className="muted" style={{ fontSize: 12 }}>
-                Pratinjau di atas menampilkan foto hasil crop; putar/kontras diterapkan saat lanjut ke isi total.
+                Perubahan diterapkan saat kamu lanjut ke isi total.
               </span>
             </div>
 
@@ -600,7 +630,7 @@ export default function ScanPage() {
             </Badge>
             <h2 className="section-title">Nota {savedNomor} masuk ke kas</h2>
             <p style={{ fontSize: 15, margin: 0 }}>
-              Total <strong>{formatIDR(savedTotal)}</strong> — menunggu verifikasi bos.
+              Total <strong>{formatIDR(savedTotal)}</strong> — menunggu diperiksa bos.
             </p>
             {savedReceipt ? (
               <WaShareButton

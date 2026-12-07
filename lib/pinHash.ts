@@ -7,8 +7,8 @@
  *
  * - PIN disimpan sebagai HASH SHA-256 BERSALT: sha256(salt + ':' + pin).
  * - Salt acak 16 byte (32 hex) per instalasi, diganti tiap setBossPin.
- * - TIDAK ADA PIN default: instalasi baru wajib atur PIN lewat
- *   "Atur PIN Bos (Pertama Kali)" di Pengaturan sebelum bos bisa masuk.
+ * - TIDAK ADA PIN default: instalasi baru wajib buat PIN lewat PinPad
+ *   ("Buat PIN Bos", ketuk logo 3 kali) sebelum bos bisa masuk.
  *   (Mode demo + PIN default 1234 dihapus 7 Des 2026.)
  */
 

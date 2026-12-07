@@ -6,8 +6,9 @@ import { expect, test, type Page } from '@playwright/test';
 //
 // (a) Staff (default, mode real): buka langsung /bos, /kas, /laporan →
 //     ditolak ("Hanya bos" + tombol kembali), bukan data bos.
-// (b) Bos (PIN 5678, diatur dulu lewat "Atur PIN Bos (Pertama Kali)" —
-//     TIDAK ADA PIN default): dashboard bos tampil ringkasan uang +
+// (b) Bos (PIN 5678, dibuat dulu lewat PinPad "Buat PIN Bos" — ketuk
+//     logo 3x; TIDAK ADA PIN default, TIDAK ADA lagi form "Atur PIN Bos
+//     (Pertama Kali)" di Pengaturan): dashboard bos tampil ringkasan uang +
 //     antrian verifikasi + performa staff + laporan, TANPA tombol
 //     operasional; bos ditolak di halaman operasional (/scan, /penjualan,
 //     /ambil, /pengeluaran, /kembalian) dan tetap bisa membuka halaman
@@ -112,33 +113,25 @@ async function seedDataReal(page: Page): Promise<void> {
   await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
 }
 
-/** Atur PIN bos pertama kali lewat UI Pengaturan (tidak ada PIN default). */
-async function aturPinPertamaKali(page: Page, pin: string): Promise<void> {
-  await page.goto('/pengaturan');
-  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toBeVisible({ timeout: 15_000 });
-  await page.getByLabel('PIN baru', { exact: true }).fill(pin);
-  await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill(pin);
-  await page.getByRole('button', { name: 'Atur PIN Bos' }).click();
-  await expect(page.getByText('PIN bos diatur')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
-}
-
-/** Masuk Mode Bos: ketuk 3x judul "Nota TJ" di dashboard → masukkan PIN. */
-async function enterBossMode(page: Page, pin: string): Promise<void> {
+/** Buat PIN bos pertama kali lewat PinPad (profil fresh) → langsung masuk Mode Bos. */
+async function buatPinBosPertamaKali(page: Page, pin: string): Promise<void> {
   await page.goto('/');
   const title = page.getByRole('heading', { name: 'Nota TJ' });
   await expect(title).toBeVisible();
-  // Tiga ketukan terpisah (jendela triple-tap 2500 ms).
   await title.click();
   await title.click();
   await title.click();
-  await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Buat PIN Bos' })).toBeVisible({ timeout: 15_000 });
   for (const d of pin.split('')) {
     await page.getByRole('button', { name: `Angka ${d}` }).click();
   }
-  await page.getByRole('button', { name: 'Masuk' }).click();
-  // Dashboard berganti ke cabang BOS (hero ringkasan uang).
+  await page.getByRole('button', { name: 'Lanjut' }).click();
+  await expect(page.getByText('Ulangi PIN baru')).toBeVisible();
+  for (const d of pin.split('')) {
+    await page.getByRole('button', { name: `Angka ${d}` }).click();
+  }
+  await page.getByRole('button', { name: 'Buat PIN & Masuk' }).click();
+  // Langsung masuk Mode Bos (hero ringkasan uang).
   await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
 }
 
@@ -162,8 +155,7 @@ test.describe('role guards — HP 390×844', () => {
   test('(b) dashboard bos monitoring-only + guard operasional', async ({ page }) => {
     test.setTimeout(60_000);
     await seedDataReal(page);
-    await aturPinPertamaKali(page, BOSS_PIN);
-    await enterBossMode(page, BOSS_PIN);
+    await buatPinBosPertamaKali(page, BOSS_PIN);
 
     // Ringkasan uang (data real: 4 × Rp 240.000 = Rp 960.000).
     // getByText('Rp 960.000') TIDAK bisa dipakai: angka yang sama muncul
@@ -231,8 +223,7 @@ test.describe('role guards — desktop 1280×800', () => {
   test('(b) dashboard bos monitoring-only + guard operasional', async ({ page }) => {
     test.setTimeout(60_000);
     await seedDataReal(page);
-    await aturPinPertamaKali(page, BOSS_PIN);
-    await enterBossMode(page, BOSS_PIN);
+    await buatPinBosPertamaKali(page, BOSS_PIN);
 
     // Hero total toko — scoped ke .hero-value (lihat komentar di atas:
     // 'Rp 960.000' muncul di 7 tempat, getByText strict-mode violation).

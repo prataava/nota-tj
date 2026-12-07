@@ -273,7 +273,7 @@ export default function PengeluaranPage() {
       <div className="stack">
         <header>
           <h1 className="page-title">Pengeluaran</h1>
-          <p className="page-sub">Biaya operasional toko — kategori + bukti.</p>
+          <p className="page-sub">Catat uang yang keluar untuk keperluan toko, lengkap dengan bukti foto.</p>
         </header>
         <GlassCard className="hero-card">
           <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak mencatat pengeluaran.</p>
@@ -292,7 +292,7 @@ export default function PengeluaranPage() {
     <div className="stack">
       <header>
         <h1 className="page-title">Pengeluaran</h1>
-        <p className="page-sub">Biaya operasional toko — kategori + bukti.</p>
+        <p className="page-sub">Catat uang yang keluar untuk keperluan toko, lengkap dengan bukti foto.</p>
       </header>
 
       <Toast toasts={toasts} />
@@ -305,7 +305,7 @@ export default function PengeluaranPage() {
           <div className="stat-value">{formatIDR(totalHariIni)}</div>
         </GlassCard>
         <GlassCard className="stat-card">
-          <span className="stat-label">Total Pengeluaran (Semua)</span>
+          <span className="stat-label">Total Semua Pengeluaran</span>
           <div className="stat-value">{formatIDR(totalSemua)}</div>
         </GlassCard>
         {/* Kartu Total Uang di Toko + saldo kas HANYA untuk Bos. */}
@@ -321,7 +321,7 @@ export default function PengeluaranPage() {
       </div>
 
       <GlassCard>
-        <h2 className="section-title">Form Pengeluaran Operasional</h2>
+        <h2 className="section-title">Catat Pengeluaran Baru</h2>
         <div className="stack" style={{ marginTop: 12 }}>
           <TextInput
             label="Keperluan"
@@ -406,7 +406,7 @@ export default function PengeluaranPage() {
             </div>
           ) : null}
           <Btn onClick={openConfirm} disabled={saving || amount <= 0}>
-            <Camera size={16} /> Lanjut ke Konfirmasi
+            <Camera size={16} /> Periksa &amp; Simpan
           </Btn>
         </div>
       </GlassCard>
@@ -462,7 +462,7 @@ export default function PengeluaranPage() {
       <Modal
         open={pending !== null}
         onClose={() => (saving ? undefined : setPending(null))}
-        title="Konfirmasi Pengeluaran"
+        title="Periksa Sebelum Disimpan"
       >
         {pending ? (
           <div className="stack">
@@ -513,7 +513,7 @@ export default function PengeluaranPage() {
                 Batal
               </Btn>
               <Btn onClick={() => void confirmSave()} loading={saving}>
-                <Receipt size={16} /> Ya, Simpan Pengeluaran
+                <Receipt size={16} /> Ya, Simpan
               </Btn>
             </div>
           </div>

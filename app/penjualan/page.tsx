@@ -332,7 +332,7 @@ export default function PenjualanPage() {
           </div>
 
           <label className="field">
-            <span className="field-label">Metode pembayaran *</span>
+            <span className="field-label">Cara bayar *</span>
             <select className="input" value={metode} onChange={(e) => setMetode(e.target.value as PaymentMethod)}>
               <option value="tunai">Tunai</option>
               <option value="transfer">Transfer</option>
@@ -360,7 +360,7 @@ export default function PenjualanPage() {
 
       {/* Ringkasan */}
       <GlassCard className="hero-card">
-        <h2 className="section-title" style={{ marginBottom: 8 }}>Ringkasan</h2>
+        <h2 className="section-title" style={{ marginBottom: 8 }}>Ringkasan Nota</h2>
         <div style={{ fontSize: 14.5 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
             <span>Subtotal ({rows.length} barang)</span>
@@ -393,7 +393,7 @@ export default function PenjualanPage() {
             <span>{formatIDR(total)}</span>
           </div>
           <div style={{ display: 'flex', justifyContent: 'space-between', padding: '4px 0' }}>
-            <span>Metode</span>
+            <span>Cara bayar</span>
             <span>{metode === 'tunai' ? 'Tunai' : metode === 'transfer' ? 'Transfer' : 'QRIS'}</span>
           </div>
           {metode === 'tunai' ? (
@@ -421,7 +421,7 @@ export default function PenjualanPage() {
       </GlassCard>
 
       {/* Modal konfirmasi sebelum simpan */}
-      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Konfirmasi Penjualan">
+      <Modal open={confirmOpen} onClose={() => setConfirmOpen(false)} title="Periksa Sebelum Disimpan">
         <div className="stack">
           <p className="muted" style={{ fontSize: 14 }}>Periksa kembali sebelum disimpan ke kas:</p>
           <div style={{ fontSize: 14.5 }}>
@@ -453,7 +453,7 @@ export default function PenjualanPage() {
           <div style={{ fontSize: 14 }}>
             <div>Pelanggan: {pelanggan.trim() || '—'}</div>
             <div>
-              Metode: {metode === 'tunai' ? 'Tunai' : metode === 'transfer' ? 'Transfer' : 'QRIS'}
+              Cara bayar: {metode === 'tunai' ? 'Tunai' : metode === 'transfer' ? 'Transfer' : 'QRIS'}
               {metode === 'tunai' ? ` · diterima ${formatIDR(diterima)} · kembali ${formatIDR(Math.max(0, kembalian))}` : ''}
             </div>
           </div>

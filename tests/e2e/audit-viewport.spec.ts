@@ -10,8 +10,8 @@ import { expect, test, type Page } from '@playwright/test';
 // Ditulis ulang ke DATA REAL 7 Des 2026 — mode demo + PIN default 1234
 // dihapus sepenuhnya, tidak ada lagi lib/seed. Data: 4 penjualan tunai
 // real @ Rp 240.000 → total toko Rp 960.000, semua
-// 'belum_diverifikasi'; PIN bos 5678 diatur lewat UI "Atur PIN Bos
-// (Pertama Kali)" karena TIDAK ADA PIN default.
+// 'belum_diverifikasi'; PIN bos 5678 dibuat lewat PinPad "Buat PIN Bos"
+// (ketuk logo 3x) karena TIDAK ADA PIN default.
 
 const PROD = process.env.PROD_URL ?? 'http://localhost:3301';
 const VIEWPORTS = [
@@ -116,30 +116,25 @@ async function seedDataReal(page: Page): Promise<void> {
   await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
 }
 
-/** Atur PIN bos pertama kali lewat UI Pengaturan (tidak ada PIN default). */
-async function aturPinPertamaKali(page: Page, pin: string): Promise<void> {
-  await page.goto(`${PROD}/pengaturan`);
-  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toBeVisible({ timeout: 15_000 });
-  await page.getByLabel('PIN baru', { exact: true }).fill(pin);
-  await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill(pin);
-  await page.getByRole('button', { name: 'Atur PIN Bos' }).click();
-  await expect(page.getByText('PIN bos diatur')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
-}
-
-async function enterBossMode(page: Page, pin: string): Promise<void> {
+/** Buat PIN bos pertama kali lewat PinPad (profil fresh) → langsung masuk Mode Bos. */
+async function buatPinBosPertamaKali(page: Page, pin: string): Promise<void> {
   await page.goto(`${PROD}/`);
   const title = page.getByRole('heading', { name: 'Nota TJ' });
   await expect(title).toBeVisible();
   await title.click();
   await title.click();
   await title.click();
-  await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Buat PIN Bos' })).toBeVisible({ timeout: 15_000 });
   for (const d of pin.split('')) {
     await page.getByRole('button', { name: `Angka ${d}` }).click();
   }
-  await page.getByRole('button', { name: 'Masuk' }).click();
+  await page.getByRole('button', { name: 'Lanjut' }).click();
+  await expect(page.getByText('Ulangi PIN baru')).toBeVisible();
+  for (const d of pin.split('')) {
+    await page.getByRole('button', { name: `Angka ${d}` }).click();
+  }
+  await page.getByRole('button', { name: 'Buat PIN & Masuk' }).click();
+  // Langsung masuk Mode Bos (hero ringkasan uang).
   await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
 }
 
@@ -193,8 +188,7 @@ for (const vp of VIEWPORTS) {
       const ctx: AuditCtx = { errors: [] };
       armErrorTrap(page, ctx);
       await seedDataReal(page);
-      await aturPinPertamaKali(page, BOSS_PIN);
-      await enterBossMode(page, BOSS_PIN);
+      await buatPinBosPertamaKali(page, BOSS_PIN);
       // Dashboard bos: angka real + antrian, tanpa tombol operasional.
       // Hero di-scope ke .hero-value: 'Rp 960.000' muncul di 7 tempat
       // (hero + subtotal harian + Kas Utama + Tunai hari ini + performa

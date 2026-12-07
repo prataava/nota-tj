@@ -30,7 +30,7 @@ export function verificationLabel(status: VerificationStatus): string {
     case 'perlu_perbaikan':
       return 'Perlu Perbaikan';
     default:
-      return 'Belum Diverifikasi';
+      return 'Belum Diperiksa';
   }
 }
 
@@ -233,7 +233,7 @@ export default function ReceiptView({
       ) : null}
       {receipt.verifiedBy && receipt.verifiedAt ? (
         <div className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
-          Diverifikasi oleh {receipt.verifiedBy} · {formatTanggalWIB(receipt.verifiedAt)}{' '}
+          Diperiksa oleh {receipt.verifiedBy} · {formatTanggalWIB(receipt.verifiedAt)}{' '}
           {formatWaktuWIB(receipt.verifiedAt)} WIB
         </div>
       ) : null}

@@ -80,7 +80,9 @@ export default function NotaListPage() {
       <header>
         <h1 className="page-title">Semua Nota</h1>
         <p className="page-sub">
-          {role === 'BOS' ? 'Semua nota toko' : 'Nota milik Anda'} · {filtered.length} dari {receipts.length} nota
+          {role === 'BOS'
+            ? `Semua nota toko · ${filtered.length} dari ${receipts.length} nota`
+            : `Nota milik Anda · ${filtered.length} nota`}
           {filtered.length > 0 ? ` · total ${formatIDR(totalFiltered)}` : ''}
         </p>
       </header>
@@ -136,21 +138,21 @@ export default function NotaListPage() {
                 onChange={(e) => setStatusFilter(e.target.value as StatusFilter)}
               >
                 <option value="semua">Semua status</option>
-                <option value="lunas">LUNAS</option>
-                <option value="belum_lunas">BELUM LUNAS</option>
-                <option value="batal">BATAL</option>
+                <option value="lunas">Lunas</option>
+                <option value="belum_lunas">Belum Lunas</option>
+                <option value="batal">Batal</option>
               </select>
             </label>
             <label className="field">
-              <span className="field-label">Verifikasi Bos</span>
+              <span className="field-label">Pemeriksaan Bos</span>
               <select
                 className="input"
                 value={verifFilter}
                 onChange={(e) => setVerifFilter(e.target.value as VerifFilter)}
               >
                 <option value="semua">Semua</option>
-                <option value="belum_diverifikasi">Belum Diverifikasi</option>
-                <option value="diterima">Diterima</option>
+                <option value="belum_diverifikasi">Belum Diperiksa</option>
+                <option value="diterima">Diterima Bos</option>
                 <option value="perlu_perbaikan">Perlu Perbaikan</option>
               </select>
             </label>

@@ -31,6 +31,12 @@
  * - Simpan AKTIF hanya bila semua angka benar DAN staff mencentang
  *   "Angka sudah saya cek dan benar". Centang direset setiap kali draf
  *   berubah, jadi angka yang diedit ulang harus dicek ulang.
+ * - TAMPILAN SEDERHANA (rombak 7 Des 2026): review hanya menampilkan yang
+ *   perlu — foto nota BESAR di atas, lalu total nota, uang cash yang masuk,
+ *   kembalian. Toko (dikunci TASIK JAYA), tanggal, barang, diskon/ongkir
+ *   ada di lipatan "Rincian barang (opsional)" yang tertutup bawaan.
+ *   Peringatan angka + tombol "Cek Lagi Sebelum Simpan" tetap di luar
+ *   lipatan, jadi tidak ada yang tersembunyi saat angka bermasalah.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, Pencil, Plus, ScanLine, Trash2, User, X } from 'lucide-react';
@@ -160,6 +166,8 @@ export default function ScanReview({
   const [draft, setDraft] = useState<ReceiptDraft>(initialDraft);
   /** Pop-up "Cek Lagi" TIDAK auto-buka — staff ketik total dulu. */
   const [checkOpen, setCheckOpen] = useState(false);
+  /** Rincian barang (opsional) — tertutup bawaan; terbuka bila draf sudah punya baris. */
+  const [rincianOpen, setRincianOpen] = useState(initialDraft.items.length > 0);
   const [lightbox, setLightbox] = useState(false);
   /** Konfirmasi sadar staff: "Angka sudah saya cek dan benar". Direset
    * setiap kali draf berubah — angka yang diedit ulang wajib dicek ulang. */
@@ -241,159 +249,60 @@ export default function ScanReview({
   return (
     <div className="stack">
       <GlassCard className="hero-card">
-        <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
-          <div>
-            <span className="hero-label">
-              <ScanLine size={14} /> Isi Manual dari Foto
-            </span>
-            <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-              Ketik total dari foto nota (angka tanpa titik pemisah ribuan juga bisa, mis. 10290000). Ketuk angka atau
-              nama barang untuk mengoreksi langsung.
-            </p>
-          </div>
+        <span className="hero-label">
+          <ScanLine size={14} /> Isi Total dari Foto
+        </span>
+        <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
+          Lihat foto nota, ketik totalnya. Angka boleh diketik tanpa titik, mis. 10290000.
+        </p>
+        <div style={{ marginTop: 10 }}>
           <Badge tone="success">Foto saja — tanpa pembaca teks</Badge>
         </div>
 
-        {/* Kartu staff + foto nota */}
-        <div className="row" style={{ marginTop: 14, flexWrap: 'wrap', gap: 12 }}>
-          <div className="row" style={{ gap: 10 }}>
-            {staffFotoUrl ? (
-              <img
-                src={staffFotoUrl}
-                alt={`Foto ${staffNama}`}
-                style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--border)' }}
-              />
-            ) : (
-              <span
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: '50%',
-                  display: 'grid',
-                  placeItems: 'center',
-                  background: 'var(--input-bg)',
-                  border: '1px solid var(--border)',
-                }}
-              >
-                <User size={20} />
-              </span>
-            )}
-            <div>
-              <div style={{ fontWeight: 700, fontSize: 14 }}>{staffNama}</div>
-              <div className="muted" style={{ fontSize: 12 }}>{selfieLabel}</div>
-            </div>
-          </div>
-          <button
-            onClick={() => setLightbox(true)}
-            style={{ border: '1px solid var(--border)', borderRadius: 10, padding: 0, background: 'none', cursor: 'zoom-in' }}
-            aria-label="Lihat foto nota ukuran penuh"
-          >
+        {/* Foto nota — BESAR di atas, ketuk untuk perbesar. */}
+        <button
+          onClick={() => setLightbox(true)}
+          style={{ border: '1px solid var(--border)', borderRadius: 12, padding: 0, background: 'var(--input-bg)', cursor: 'zoom-in', marginTop: 14, width: '100%', display: 'block' }}
+          aria-label="Lihat foto nota ukuran penuh"
+        >
+          <img
+            src={photoDataUrl}
+            alt="Foto nota"
+            style={{ width: '100%', maxHeight: 340, objectFit: 'contain', borderRadius: 12, display: 'block' }}
+          />
+        </button>
+
+        {/* Siapa yang scan — ringkas. */}
+        <div className="row" style={{ marginTop: 14, gap: 10 }}>
+          {staffFotoUrl ? (
             <img
-              src={photoDataUrl}
-              alt="Foto nota"
-              style={{ width: 72, height: 72, objectFit: 'cover', borderRadius: 10, display: 'block' }}
+              src={staffFotoUrl}
+              alt={`Foto ${staffNama}`}
+              style={{ width: 44, height: 44, borderRadius: '50%', objectFit: 'cover', border: '1px solid var(--border)' }}
             />
-          </button>
-        </div>
-
-        {/* Field header — nama toko dikunci 'TASIK JAYA', bayar selalu tunai */}
-        <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
-          <div className="field">
-            <span className="field-label">Nama toko</span>
-            <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Nama toko">
-              {STORE_NAME}
-            </div>
-          </div>
-          <label className="field">
-            <span className="field-label">Tanggal nota</span>
-            <input
-              className="input"
-              type="date"
-              value={draft.tanggalIso.slice(0, 10)}
-              onChange={(e) => {
-                const v = e.target.value;
-                if (v) setDraft((d) => ({ ...d, tanggalIso: `${v}T00:00:00.000Z` }));
+          ) : (
+            <span
+              style={{
+                width: 44,
+                height: 44,
+                borderRadius: '50%',
+                display: 'grid',
+                placeItems: 'center',
+                background: 'var(--input-bg)',
+                border: '1px solid var(--border)',
               }}
-            />
-          </label>
-          <div className="field">
-            <span className="field-label">Pembayaran</span>
-            <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Pembayaran">
-              Tunai
-            </div>
+            >
+              <User size={20} />
+            </span>
+          )}
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>{staffNama}</div>
+            <div className="muted" style={{ fontSize: 12 }}>{selfieLabel}</div>
           </div>
         </div>
 
-        {/* Item — edit inline (opsional: total saja juga bisa) */}
-        <h3 className="section-title" style={{ marginTop: 18, fontSize: 15 }}>
-          Item <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>({draft.items.length} baris — opsional)</span>
-        </h3>
-        {draft.items.length === 0 ? (
-          <p className="muted" style={{ fontSize: 13 }}>
-            Tanpa rincian baris — cukup ketik total di bawah. Tambah baris bila mau merinci barangnya.
-          </p>
-        ) : (
-          <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
-            {draft.items.map((it) => (
-              <div
-                key={it.id}
-                style={{
-                  border: '1px solid var(--border)',
-                  borderRadius: 12,
-                  padding: 10,
-                  background: 'var(--input-bg)',
-                }}
-              >
-                <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-                  <input
-                    className="input"
-                    style={{ flex: '1 1 160px', minWidth: 0, padding: '6px 8px', fontSize: 13 }}
-                    value={it.nama}
-                    placeholder="Nama barang"
-                    aria-label="Nama barang"
-                    onChange={(e) => updateItem(it.id, { nama: e.target.value })}
-                  />
-                  <div style={{ width: 64 }}>
-                    <NumCell value={it.qty} ariaLabel="Jumlah barang" onChange={(n) => updateItem(it.id, { qty: n })} />
-                  </div>
-                  <div style={{ width: 110 }}>
-                    <RupiahCell value={it.hargaSatuan} ariaLabel="Harga satuan" onChange={(n) => updateItem(it.id, { hargaSatuan: n })} />
-                  </div>
-                  <div style={{ width: 120 }}>
-                    <RupiahCell value={it.jumlah} ariaLabel="Jumlah harga" onChange={(n) => updateItem(it.id, { jumlah: n })} />
-                  </div>
-                  <button className="icon-btn" onClick={() => removeItem(it.id)} aria-label="Hapus baris">
-                    <Trash2 size={16} />
-                  </button>
-                </div>
-                <div className="row" style={{ marginTop: 6, gap: 8, flexWrap: 'wrap' }}>
-                  <span className="muted" style={{ fontSize: 12 }}>
-                    {it.qty} × {formatIDR(it.hargaSatuan)} = {formatIDR(it.qty * it.hargaSatuan)}
-                  </span>
-                  {it.qty * it.hargaSatuan !== it.jumlah && (
-                    <Badge tone="danger">Jumlah tidak cocok (seharusnya {formatIDR(it.qty * it.hargaSatuan)})</Badge>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-        <div style={{ marginTop: 10 }}>
-          <Btn variant="outline" onClick={addItem}>
-            <Plus size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Tambah Baris
-          </Btn>
-        </div>
-
-        {/* Diskon / ongkir / total / diterima */}
+        {/* Yang perlu diisi: total, uang cash masuk, kembalian. */}
         <div style={{ display: 'grid', gap: 10, marginTop: 16, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
-          <label className="field">
-            <span className="field-label">Diskon (Rp)</span>
-            <RupiahCell value={draft.diskon} ariaLabel="Diskon" onChange={(n) => setDraft((d) => ({ ...d, diskon: n }))} />
-          </label>
-          <label className="field">
-            <span className="field-label">Ongkir (Rp)</span>
-            <RupiahCell value={draft.ongkir} ariaLabel="Ongkir" onChange={(n) => setDraft((d) => ({ ...d, ongkir: n }))} />
-          </label>
           <label className="field">
             <span className="field-label">Total nota (Rp) — wajib</span>
             <RupiahCell value={draft.total} ariaLabel="Total nota" autoFocus onChange={setTotal} />
@@ -414,22 +323,134 @@ export default function ScanReview({
           </div>
         </div>
 
-        {draft.items.length > 0 ? (
-          <div className="row" style={{ marginTop: 12, justifyContent: 'space-between', flexWrap: 'wrap' }}>
-            <span className="muted" style={{ fontSize: 13 }}>
-              Σ item {formatIDR(sumItems)}
-              {draft.diskon > 0 ? ` − diskon ${formatIDR(draft.diskon)}` : ''}
-              {draft.ongkir > 0 ? ` + ongkir ${formatIDR(draft.ongkir)}` : ''} = {formatIDR(expectedTotal)}
-            </span>
-            <Btn variant="ghost" onClick={() => setTotal(expectedTotal)}>
-              Hitung total dari item
-            </Btn>
-          </div>
-        ) : (
-          <p className="muted" style={{ fontSize: 13, marginTop: 12 }}>
-            Total diketik manual dari foto nota — tanpa rincian baris.
-          </p>
-        )}
+        {/* Rincian (opsional) — toko, tanggal, barang, diskon/ongkir.
+            Tertutup bawaan: total saja sudah cukup untuk simpan. Peringatan
+            angka tetap tampil di luar sini, jadi masalah angka tidak
+            tersembunyi bila rincian ditutup. */}
+        <div style={{ marginTop: 16 }}>
+          <Btn variant="ghost" onClick={() => setRincianOpen((o) => !o)} aria-expanded={rincianOpen}>
+            Rincian barang (opsional) · {draft.items.length} baris {rincianOpen ? '▴' : '▾'}
+          </Btn>
+          {rincianOpen && (
+            <div style={{ marginTop: 12, display: 'grid', gap: 10 }}>
+              {/* Nama toko dikunci 'TASIK JAYA', bayar selalu tunai */}
+              <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
+                <div className="field">
+                  <span className="field-label">Nama toko</span>
+                  <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Nama toko">
+                    {STORE_NAME}
+                  </div>
+                </div>
+                <label className="field">
+                  <span className="field-label">Tanggal nota</span>
+                  <input
+                    className="input"
+                    type="date"
+                    value={draft.tanggalIso.slice(0, 10)}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      if (v) setDraft((d) => ({ ...d, tanggalIso: `${v}T00:00:00.000Z` }));
+                    }}
+                  />
+                </label>
+                <div className="field">
+                  <span className="field-label">Pembayaran</span>
+                  <div className="input" style={{ display: 'flex', alignItems: 'center', fontWeight: 700 }} aria-label="Pembayaran">
+                    Tunai
+                  </div>
+                </div>
+              </div>
+
+              {/* Barang — edit inline (opsional: total saja juga bisa) */}
+              <h3 className="section-title" style={{ fontSize: 15 }}>
+                Barang <span className="muted" style={{ fontWeight: 400, fontSize: 12 }}>({draft.items.length} baris — opsional)</span>
+              </h3>
+              {draft.items.length === 0 ? (
+                <p className="muted" style={{ fontSize: 13 }}>
+                  Tanpa rincian baris — cukup ketik total di atas. Tambah baris bila mau merinci barangnya.
+                </p>
+              ) : (
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {draft.items.map((it) => (
+                    <div
+                      key={it.id}
+                      style={{
+                        border: '1px solid var(--border)',
+                        borderRadius: 12,
+                        padding: 10,
+                        background: 'var(--input-bg)',
+                      }}
+                    >
+                      <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+                        <input
+                          className="input"
+                          style={{ flex: '1 1 160px', minWidth: 0, padding: '6px 8px', fontSize: 13 }}
+                          value={it.nama}
+                          placeholder="Nama barang"
+                          aria-label="Nama barang"
+                          onChange={(e) => updateItem(it.id, { nama: e.target.value })}
+                        />
+                        <div style={{ width: 64 }}>
+                          <NumCell value={it.qty} ariaLabel="Jumlah barang" onChange={(n) => updateItem(it.id, { qty: n })} />
+                        </div>
+                        <div style={{ width: 110 }}>
+                          <RupiahCell value={it.hargaSatuan} ariaLabel="Harga satuan" onChange={(n) => updateItem(it.id, { hargaSatuan: n })} />
+                        </div>
+                        <div style={{ width: 120 }}>
+                          <RupiahCell value={it.jumlah} ariaLabel="Jumlah harga" onChange={(n) => updateItem(it.id, { jumlah: n })} />
+                        </div>
+                        <button className="icon-btn" onClick={() => removeItem(it.id)} aria-label="Hapus baris">
+                          <Trash2 size={16} />
+                        </button>
+                      </div>
+                      <div className="row" style={{ marginTop: 6, gap: 8, flexWrap: 'wrap' }}>
+                        <span className="muted" style={{ fontSize: 12 }}>
+                          {it.qty} × {formatIDR(it.hargaSatuan)} = {formatIDR(it.qty * it.hargaSatuan)}
+                        </span>
+                        {it.qty * it.hargaSatuan !== it.jumlah && (
+                          <Badge tone="danger">Jumlah tidak cocok (seharusnya {formatIDR(it.qty * it.hargaSatuan)})</Badge>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div>
+                <Btn variant="outline" onClick={addItem}>
+                  <Plus size={16} style={{ verticalAlign: '-3px', marginRight: 6 }} /> Tambah Baris
+                </Btn>
+              </div>
+
+              <div style={{ display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))' }}>
+                <label className="field">
+                  <span className="field-label">Diskon (Rp)</span>
+                  <RupiahCell value={draft.diskon} ariaLabel="Diskon" onChange={(n) => setDraft((d) => ({ ...d, diskon: n }))} />
+                </label>
+                <label className="field">
+                  <span className="field-label">Ongkir (Rp)</span>
+                  <RupiahCell value={draft.ongkir} ariaLabel="Ongkir" onChange={(n) => setDraft((d) => ({ ...d, ongkir: n }))} />
+                </label>
+              </div>
+
+              {draft.items.length > 0 ? (
+                <div className="row" style={{ justifyContent: 'space-between', flexWrap: 'wrap' }}>
+                  <span className="muted" style={{ fontSize: 13 }}>
+                    Σ item {formatIDR(sumItems)}
+                    {draft.diskon > 0 ? ` − diskon ${formatIDR(draft.diskon)}` : ''}
+                    {draft.ongkir > 0 ? ` + ongkir ${formatIDR(draft.ongkir)}` : ''} = {formatIDR(expectedTotal)}
+                  </span>
+                  <Btn variant="ghost" onClick={() => setTotal(expectedTotal)}>
+                    Hitung total dari item
+                  </Btn>
+                </div>
+              ) : (
+                <p className="muted" style={{ fontSize: 13 }}>
+                  Total diketik manual dari foto nota — tanpa rincian baris.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Peringatan validasi ANGKA (live) — nama tidak pernah masuk sini */}
         {gate.issues.length > 0 && (
@@ -481,7 +502,7 @@ export default function ScanReview({
               <strong>{formatTanggalWIB(draft.tanggalIso)}</strong>
             </div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
-              <span className="muted">Dipindai oleh</span>
+              <span className="muted">Difoto oleh</span>
               <strong>{staffNama}</strong>
             </div>
             <div className="row" style={{ justifyContent: 'space-between' }}>
@@ -587,7 +608,7 @@ export default function ScanReview({
             {draft.items.length > 0 && (
               <>
                 <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-                  <span className="muted">Σ item</span>
+                  <span className="muted">Jumlah barang</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{formatIDR(sumItems)}</strong>
                 </div>
                 {draft.diskon > 0 && (
@@ -603,7 +624,7 @@ export default function ScanReview({
                   </div>
                 )}
                 <div className="row" style={{ justifyContent: 'space-between', fontSize: 13 }}>
-                  <span className="muted">= Hitungan item</span>
+                  <span className="muted">= Jumlah dari barang</span>
                   <strong style={{ fontVariantNumeric: 'tabular-nums' }}>{formatIDR(expectedTotal)}</strong>
                 </div>
               </>

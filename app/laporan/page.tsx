@@ -3,7 +3,7 @@
  * app/laporan/page.tsx — Laporan kas (KHUSUS BOS).
  *
  * Periode Harian / Mingguan / Bulanan / rentang bebas, filter staff & metode.
- * Rekap dari lib/reports (computeReport) + rekonsiliasi kas (hitung fisik vs
+ * Rekap dari lib/reports (computeReport) + cek uang di laci (hitung fisik vs
  * saldo sistem) + export PDF / Excel / Print / Share (lib/export).
  */
 import { useEffect, useMemo, useState } from 'react';
@@ -34,7 +34,7 @@ const PRESETS: { key: ReportPreset; label: string }[] = [
   { key: 'harian', label: 'Harian' },
   { key: 'mingguan', label: 'Mingguan' },
   { key: 'bulanan', label: 'Bulanan' },
-  { key: 'kustom', label: 'Rentang Tanggal' },
+  { key: 'kustom', label: 'Pilih Tanggal Sendiri' },
 ];
 
 /** Nama toko dikunci 'TASIK JAYA' — tidak bisa diganti (perintah user 7 Des 2026). */
@@ -178,7 +178,7 @@ export default function LaporanPage() {
       <div className="stack">
         <header>
           <h1 className="page-title">Laporan</h1>
-          <p className="page-sub">Laporan harian &amp; rekonsiliasi — khusus Bos.</p>
+          <p className="page-sub">Ringkasan uang toko — khusus Bos.</p>
         </header>
         <GlassCard className="hero-card">
           <p className="row"><ShieldAlert size={20} /> Hanya bos. Staff tidak dapat melihat laporan kas toko.</p>
@@ -195,7 +195,7 @@ export default function LaporanPage() {
       <Toast toasts={toasts} />
       <header>
         <h1 className="page-title">Laporan</h1>
-        <p className="page-sub">Laporan kas {STORE_NAME} — khusus Bos · {periodLabel}</p>
+        <p className="page-sub">Ringkasan uang {STORE_NAME} — khusus Bos · {periodLabel}</p>
       </header>
 
       {/* ---- Filter periode & staff & metode ---- */}
@@ -224,7 +224,7 @@ export default function LaporanPage() {
             </select>
           </label>
           <label className="field" style={{ minWidth: 180 }}>
-            <span className="field-label">Metode pembayaran</span>
+            <span className="field-label">Cara bayar</span>
             <select className="input" value={method} onChange={(e) => setMethod(e.target.value as '' | PaymentMethod)}>
               <option value="">Semua metode</option>
               <option value="tunai">Tunai</option>
@@ -233,15 +233,15 @@ export default function LaporanPage() {
             </select>
           </label>
         </div>
-        {method ? <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>Filter metode hanya menyempitkan angka penjualan; saldo kas &amp; pengeluaran tetap periode penuh.</p> : null}
+        {method ? <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>Filter cara bayar ini hanya mengubah angka penjualan; saldo dan pengeluaran tetap untuk seluruh periode.</p> : null}
       </GlassCard>
 
       {summary ? (
         <>
           <GlassCard accent className="hero-card">
-            <span className="hero-label"><Wallet size={15} /> Uang Masih di Toko (Saldo Penutupan)</span>
+            <span className="hero-label"><Wallet size={15} /> Uang Masih di Toko</span>
             <div className="hero-value">{formatIDR(summary.totalDiToko)}</div>
-            <p className="muted">Saldo pembukaan {formatIDR(summary.saldoPembukaan)} · Kas utama {formatIDR(summary.saldoPenutupanUtama)} · Dana kembalian {formatIDR(summary.saldoPenutupanKembalian)} · Kas kecil {formatIDR(summary.saldoPenutupanKecil)}</p>
+            <p className="muted">Uang di awal periode {formatIDR(summary.saldoPembukaan)} · Kas utama {formatIDR(summary.saldoPenutupanUtama)} · Dana kembalian {formatIDR(summary.saldoPenutupanKembalian)} · Kas kecil {formatIDR(summary.saldoPenutupanKecil)}</p>
           </GlassCard>
 
           <div className="grid-cards">
@@ -255,13 +255,13 @@ export default function LaporanPage() {
             <Stat icon={<BarChart3 size={15} />} label="Jumlah Transaksi" value={`${summary.jumlahTransaksi} penjualan · ${summary.jumlahAktivitas} aktivitas`} />
           </div>
 
-          {/* ---- Rekonsiliasi kas ---- */}
+          {/* ---- Cek uang di laci ---- */}
           <GlassCard className="hero-card">
-            <h2 className="section-title row"><Scale size={18} /> Rekonsiliasi Kas</h2>
-            <p className="muted" style={{ marginTop: 4 }}>Hitung uang fisik di laci, lalu bandingkan dengan saldo sistem ({formatIDR(summary.saldoPenutupan)}).</p>
+            <h2 className="section-title row"><Scale size={18} /> Cek Uang di Laci</h2>
+            <p className="muted" style={{ marginTop: 4 }}>Hitung uang di laci, lalu bandingkan dengan uang menurut catatan ({formatIDR(summary.saldoPenutupan)}).</p>
             <div style={{ marginTop: 12, maxWidth: 320 }}>
               <MoneyInput
-                label="Hitung uang fisik (total di laci)"
+                label="Jumlah uang di laci (hitung fisik)"
                 value={fisik}
                 onChange={(n) => { setFisik(n); setFisikDiisi(true); }}
               />
@@ -274,20 +274,20 @@ export default function LaporanPage() {
                 <p className="muted" style={{ marginTop: 4 }}>{recon.penjelasan}</p>
               </div>
             ) : (
-              <p className="muted" style={{ marginTop: 12 }}>Isi hitung fisik untuk melihat selisih.</p>
+              <p className="muted" style={{ marginTop: 12 }}>Isi jumlah uang di laci untuk melihat selisihnya.</p>
             )}
           </GlassCard>
 
           {/* ---- Export ---- */}
           <GlassCard className="hero-card">
-            <h2 className="section-title">Export &amp; Bagikan</h2>
+            <h2 className="section-title">Unduh &amp; Bagikan</h2>
             <div className="row" style={{ flexWrap: 'wrap', marginTop: 12 }}>
-              <Btn onClick={doExportPdf}><Download size={17} /> Download PDF</Btn>
-              <Btn variant="outline" onClick={doExportExcel}><FileSpreadsheet size={17} /> Export Excel</Btn>
+              <Btn onClick={doExportPdf}><Download size={17} /> Unduh PDF</Btn>
+              <Btn variant="outline" onClick={doExportExcel}><FileSpreadsheet size={17} /> Unduh Excel</Btn>
               <Btn variant="ghost" onClick={() => window.print()}><Printer size={17} /> Print</Btn>
               <Btn variant="ghost" onClick={doShare}><Share2 size={17} /> Share</Btn>
             </div>
-            <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>Share memakai menu berbagi perangkat bila tersedia, kalau tidak teks ringkasan disalin ke clipboard.</p>
+            <p className="muted" style={{ marginTop: 8, fontSize: 13 }}>Bagikan memakai menu berbagi di HP bila tersedia; kalau tidak, teks ringkasan disalin.</p>
           </GlassCard>
         </>
       ) : null}

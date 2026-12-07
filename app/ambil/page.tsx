@@ -254,7 +254,7 @@ export default function AmbilPage() {
           }),
         });
         successMsg =
-          'Dana berhasil dipindah ke Dana Kembalian (transfer internal — total toko tidak berubah)';
+          'Dana berhasil dipindah ke Dana Kembalian — total uang toko tidak berubah';
       } else if (pending.kategori === 'Pengambilan oleh bos') {
         const built = applyHandover(current, {
           amount: pending.amount,
@@ -359,7 +359,7 @@ export default function AmbilPage() {
       <div className="stack">
         <header>
           <h1 className="page-title">Ambil Uang</h1>
-          <p className="page-sub">Pengambilan kas untuk keperluan toko (dicatat + audit log).</p>
+          <p className="page-sub">Ambil uang dari laci untuk keperluan toko. Semua pengambilan tercatat.</p>
         </header>
         <GlassCard className="hero-card">
           <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak mengambil uang.</p>
@@ -384,9 +384,9 @@ export default function AmbilPage() {
       <header>
         <h1 className="page-title">Ambil Uang</h1>
         <p className="page-sub">
-          Pengambilan kas untuk keperluan toko (dicatat + audit log). Kecuali kategori
-          &quot;Penggantian uang kembalian&quot;: itu transfer internal Kas Utama → Dana
-          Kembalian, bukan pengeluaran — total toko tidak berubah.
+          Ambil uang dari laci untuk keperluan toko. Semua pengambilan tercatat.
+          Kecuali &quot;Penggantian uang kembalian&quot;: uang hanya pindah dari
+          Kas Utama ke Dana Kembalian — total uang toko tidak berubah.
         </p>
       </header>
 
@@ -459,14 +459,13 @@ export default function AmbilPage() {
           </label>
           {kategori === 'Pengambilan oleh bos' ? (
             <p className="muted" style={{ fontSize: 13 }}>
-              Kategori ini dicatat sebagai <b>penyerahan ke bos</b> (handover), bukan pengeluaran
-              operasional.
+              Kategori ini dicatat sebagai <b>penyerahan ke bos</b>, bukan pengeluaran.
             </p>
           ) : null}
           {kategori === 'Penggantian uang kembalian' ? (
             <p className="muted" style={{ fontSize: 13 }}>
-              Kategori ini dicatat sebagai <b>transfer internal</b> Kas Utama → Dana Kembalian —
-              total toko <b>tidak berubah</b>, bukan pengeluaran.
+              Kategori ini hanya <b>memindahkan uang</b> dari Kas Utama ke Dana Kembalian —
+              total uang toko <b>tidak berubah</b>, bukan pengeluaran.
             </p>
           ) : null}
           <TextInput
@@ -489,7 +488,7 @@ export default function AmbilPage() {
             value={tanggal}
             onChange={(e) => setTanggal(e.target.value)}
           />
-          <TextInput label="Nama pengguna" value={userName} disabled />
+          <TextInput label="Dicatat oleh" value={userName} disabled />
           <TextInput
             label="Catatan (opsional)"
             value={catatan}
@@ -529,7 +528,7 @@ export default function AmbilPage() {
             </div>
           ) : null}
           <Btn onClick={openConfirm} disabled={saving || amount <= 0}>
-            <Camera size={16} /> Lanjut ke Konfirmasi
+            <Camera size={16} /> Periksa &amp; Simpan
           </Btn>
         </div>
       </GlassCard>
@@ -571,7 +570,7 @@ export default function AmbilPage() {
       <Modal
         open={pending !== null}
         onClose={() => (saving ? undefined : setPending(null))}
-        title="Konfirmasi Ambil Uang"
+        title="Periksa Sebelum Disimpan"
       >
         {pending ? (
           <div className="stack">
@@ -622,7 +621,7 @@ export default function AmbilPage() {
                   />
                 ) : null}
                 <p className="muted" style={{ fontSize: 13 }}>
-                  Ini <b>transfer internal, bukan pengeluaran</b>. Uang tidak keluar dari toko.
+                  Ini hanya <b>pindah dana antar-kas, bukan pengeluaran</b>. Uang tidak keluar dari toko.
                 </p>
               </>
             ) : (

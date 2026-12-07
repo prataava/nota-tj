@@ -8,8 +8,8 @@
  *   salt tetap bisa login sekali lalu OTOMATIS termigrasi ke format bersalt
  *   (lihat verifyBossPin). changePin/setBossPin SELALU menulis format bersalt.
  * - TIDAK ADA PIN default: bila belum ada hash PIN tersimpan, TIDAK ADA PIN
- *   yang diterima — instalasi baru WAJIB atur PIN lewat "Atur PIN Bos
- *   (Pertama Kali)" di Pengaturan sebelum bos bisa masuk. (Mode demo +
+ *   yang diterima — instalasi baru WAJIB buat PIN lewat PinPad ("Buat PIN
+ *   Bos", ketuk logo 3 kali) sebelum bos bisa masuk. (Mode demo +
  *   PIN default 1234 dihapus 7 Des 2026.)
  * - Lockout PIN (5 gagal → kunci 30 detik) dicatat di IndexedDB settings
  *   (key pinLockout), BUKAN localStorage — hapus localStorage saja tidak
@@ -95,8 +95,8 @@ export async function setBossPin(pin: string): Promise<void> {
 /**
  * Verifikasi PIN bos. Hanya PIN yang sudah diatur user (tersimpan sebagai
  * hash) yang diterima. Bila BELUM ada PIN tersimpan, TIDAK ADA PIN yang
- * diterima — instalasi baru wajib atur PIN lewat "Atur PIN Bos
- * (Pertama Kali)" di Pengaturan. Tidak ada PIN default.
+ * diterima — instalasi baru wajib buat PIN lewat PinPad ("Buat PIN Bos",
+ * ketuk logo 3 kali). Tidak ada PIN default.
  *
  * MIGRASI (V6-2.2): bila salt ADA → cek hash bersalt. Bila salt BELUM ada
  * (instalasi lama, hash tanpa salt) → cek hash lama; bila cocok, login

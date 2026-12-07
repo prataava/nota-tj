@@ -155,7 +155,7 @@ export default function KembalianPage() {
           [pending.to]: current[pending.to] + pending.amount,
         }),
       });
-      push('Dana berhasil dipindah (transfer internal — total toko tidak berubah)', 'success');
+      push('Dana berhasil dipindah — total uang toko tidak berubah', 'success');
       setPending(null);
       setTambahAmount(0);
       setTambahCatatan('');
@@ -187,7 +187,7 @@ export default function KembalianPage() {
       <div className="stack">
         <header>
           <h1 className="page-title">Dana Kembalian</h1>
-          <p className="page-sub">Saldo dana kembalian &amp; pindah dana dari/ke kas utama.</p>
+          <p className="page-sub">Siapkan uang kembalian dan pindahkan dana antara Kas Utama dan Dana Kembalian.</p>
         </header>
         <GlassCard className="hero-card">
           <p className="row"><ShieldAlert size={20} /> Hanya staff — Mode Bos hanya memantau, tidak memindah dana kembalian.</p>
@@ -210,7 +210,7 @@ export default function KembalianPage() {
     <div className="stack">
       <header>
         <h1 className="page-title">Dana Kembalian</h1>
-        <p className="page-sub">Saldo dana kembalian &amp; pindah dana dari/ke kas utama.</p>
+        <p className="page-sub">Siapkan uang kembalian dan pindahkan dana antara Kas Utama dan Dana Kembalian.</p>
       </header>
 
       {error ? <p className="toast toast-error">{error}</p> : null}
@@ -235,16 +235,15 @@ export default function KembalianPage() {
         <div className="row" style={{ gap: 8, alignItems: 'flex-start' }}>
           <Info size={18} style={{ flexShrink: 0, marginTop: 2 }} />
           <p className="muted" style={{ fontSize: 13, margin: 0 }}>
-            Kembalian yang diberikan ke pelanggan sudah dihitung bersih di penjualan (kas bertambah
-            sebesar total nota, bukan sebesar uang diterima) — jadi <b>jangan</b> kurangi kas lagi di
-            sini.
+            Uang kembalian pelanggan sudah dihitung otomatis di Penjualan — jadi <b>jangan</b>
+            kurangi kas lagi di sini.
             {isBoss ? (
               <>
                 {' '}Total kembalian pelanggan sejauh ini:{' '}
                 <b>{formatIDR(balances.totalKembalianPelanggan)}</b>.
               </>
             ) : null}
-            {' '}Halaman ini hanya memindahkan dana antar-kas (transfer internal), bukan pengeluaran.
+            {' '}Halaman ini hanya memindahkan dana antar-kas, bukan pengeluaran.
           </p>
         </div>
       </GlassCard>
@@ -253,7 +252,7 @@ export default function KembalianPage() {
         <GlassCard>
           <h2 className="section-title">Tambah Dana Kembalian</h2>
           <p className="muted" style={{ fontSize: 13 }}>
-            Pindah dari Kas Utama → Dana Kembalian. Transfer internal, bukan pengeluaran — total toko
+            Pindah dari Kas Utama ke Dana Kembalian. Bukan pengeluaran — total uang toko
             tidak berubah.
           </p>
           <div className="stack" style={{ marginTop: 12 }}>
@@ -276,7 +275,7 @@ export default function KembalianPage() {
         <GlassCard>
           <h2 className="section-title">Kembalikan Sisa ke Kas Utama</h2>
           <p className="muted" style={{ fontSize: 13 }}>
-            Pindah dari Dana Kembalian → Kas Utama. Transfer internal, bukan pemasukan — total toko
+            Pindah dari Dana Kembalian ke Kas Utama. Bukan pemasukan — total uang toko
             tidak berubah.
           </p>
           <div className="stack" style={{ marginTop: 12 }}>
@@ -299,10 +298,10 @@ export default function KembalianPage() {
       </div>
 
       <section>
-        <h2 className="section-title">Riwayat Penggunaan Dana Kembalian{isBoss ? '' : ' Saya'}</h2>
+        <h2 className="section-title">Riwayat Pindah Dana{isBoss ? '' : ' Saya'}</h2>
         {visibleTransfers.length === 0 ? (
           <GlassCard>
-            <p className="muted">Belum ada perpindahan dana kembalian.</p>
+            <p className="muted">Belum ada dana yang dipindah.</p>
           </GlassCard>
         ) : (
           <div className="stack" style={{ gap: 10, marginTop: 10 }}>
@@ -323,8 +322,7 @@ export default function KembalianPage() {
                         {t.catatan ? ` · ${t.catatan}` : ''}
                       </p>
                       <p className="muted" style={{ fontSize: 13 }}>
-                        {formatTanggalWaktuWIB(t.createdAt)} WIB · oleh {userNames[t.createdBy] ?? t.createdBy} · transfer
-                        internal, total toko tidak berubah
+                        {formatTanggalWaktuWIB(t.createdAt)} WIB · oleh {userNames[t.createdBy] ?? t.createdBy} · pindah dana antar-kas, total uang toko tidak berubah
                       </p>
                     </div>
                     <div
@@ -370,7 +368,7 @@ export default function KembalianPage() {
             ) : null}
             {pending.catatan ? <p>Catatan: {pending.catatan}</p> : null}
             <p className="muted" style={{ fontSize: 13 }}>
-              Ini transfer internal, <b>bukan pengeluaran</b> dan bukan pemasukan.
+              Ini hanya pindah dana antar-kas, <b>bukan pengeluaran</b> dan bukan pemasukan.
             </p>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <Btn variant="ghost" onClick={() => setPending(null)} disabled={saving}>

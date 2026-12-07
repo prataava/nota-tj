@@ -2,12 +2,12 @@
 /**
  * app/pengaturan/page.tsx — Pengaturan Nota TJ.
  *
- * - Semua role: tema gelap/terang, notifikasi, profil sendiri, dan — bila
- *   belum ada PIN bos tersimpan — atur PIN bos pertama kali (menutup
- *   deadlock instalasi fresh: staff tidak bisa masuk Mode Bos tanpa PIN).
+ * - Semua role: tema gelap/terang, notifikasi, profil sendiri.
+ *   PIN bos pertama kali dibuat lewat PinPad (ketuk logo 3 kali) —
+ *   TIDAK ADA pengaturan PIN apa pun di halaman ini untuk staff.
  *   Data SELALU real — tidak ada lagi mode demo (dihapus 7 Des 2026).
  * - BOS SAJA: profil toko + logo, nomor WA bos, backup/restore, kelola staff,
- *   keamanan (ubah PIN bos, hash SHA-256 via lib/auth),
+ *   keamanan (ganti PIN bos, butuh PIN lama),
  *   ekspor data, riwayat sinkronisasi.
  * - Sinkronisasi antarperangkat BELUM ADA backend-nya: antrean sync_queue
  *   ditampilkan apa adanya dengan keterangan jujur "menunggu backend".
@@ -114,8 +114,8 @@ export default function PengaturanPage() {
   const [users, setUsers] = useState<User[]>([]);
   const [newStaffNama, setNewStaffNama] = useState('');
 
-  // PIN — ada PIN tersimpan (hash ada) atau belum. Tidak ada PIN default:
-  // instalasi baru wajib atur PIN lewat "Atur PIN Bos (Pertama Kali)".
+  // PIN — ada PIN tersimpan atau belum. PIN pertama kali dibuat lewat
+  // PinPad (ketuk logo 3 kali), bukan di halaman ini. Tidak ada PIN default.
   const [hasPin, setHasPin] = useState(false);
   const [pinLama, setPinLama] = useState('');
   const [pinBaru, setPinBaru] = useState('');
@@ -335,19 +335,16 @@ export default function PengaturanPage() {
     }
   };
 
+  /** Ganti PIN bos (BOS saja). PIN lama WAJIB benar — tidak ada jalan
+   *  ganti PIN tanpa PIN lama. PIN pertama kali dibuat lewat PinPad
+   *   (ketuk logo 3 kali), bukan dari form ini. */
   const changePin = async () => {
     if (!me) return;
-    if (!/^\d{4,6}$/.test(pinBaru)) return push('PIN baru harus 4-6 digit angka.', 'error');
-    if (pinBaru !== pinKonfirm) return push('Konfirmasi PIN tidak sama dengan PIN baru.', 'error');
+    if (!/^\d{4,6}$/.test(pinBaru)) return push('PIN baru harus 4 sampai 6 angka.', 'error');
+    if (pinBaru !== pinKonfirm) return push('PIN yang diulang tidak sama dengan PIN baru.', 'error');
     try {
-      // Bila belum ada PIN tersimpan, ini pengaturan PIN pertama — tidak ada
-      // PIN lama yang perlu diverifikasi. Form ini hanya bisa dibuka peran
-      // BOS, jadi pengecualian ini aman. Bila sudah ada PIN, PIN lama WAJIB benar.
-      const hasPin = (await getBossPinHash()) !== null;
-      if (hasPin) {
-        const ok = await verifyBossPin(pinLama);
-        if (!ok) return push('PIN lama salah.', 'error');
-      }
+      const ok = await verifyBossPin(pinLama);
+      if (!ok) return push('PIN lama salah, coba lagi.', 'error');
       await setBossPin(pinBaru);
       await logAudit('settings.pin.change', 'settings', me.id, { detail: 'PIN bos diubah' });
       setPinLama('');
@@ -373,29 +370,6 @@ export default function PengaturanPage() {
       push(e instanceof Error ? e.message : 'Gagal menyimpan nomor WA bos.', 'error');
     } finally {
       setWaBosSaving(false);
-    }
-  };
-
-  /**
-   * Atur PIN Bos PERTAMA KALI (bila belum ada PIN tersimpan). Tanpa ini,
-   * instalasi fresh menemui jalan buntu: staff tidak bisa masuk Mode Bos
-   * tanpa PIN. Form ini hanya tampil bila belum ada PIN — setelah PIN
-   * diatur, hanya bos yang bisa mengubahnya (form "Ubah PIN Bos" di atas).
-   */
-  const setPinPertama = async () => {
-    if (!me) return;
-    if (!/^\d{4,6}$/.test(pinBaru)) return push('PIN baru harus 4-6 digit angka.', 'error');
-    if (pinBaru !== pinKonfirm) return push('Konfirmasi PIN tidak sama dengan PIN baru.', 'error');
-    try {
-      await setBossPin(pinBaru);
-      await logAudit('settings.pin.set-first', 'settings', me.id, { detail: 'PIN bos pertama kali diatur' });
-      setPinLama('');
-      setPinBaru('');
-      setPinKonfirm('');
-      setHasPin(true);
-      push('PIN bos diatur. Bos kini bisa masuk Mode Bos dengan PIN ini.', 'success');
-    } catch (e) {
-      push(`Gagal mengatur PIN: ${e instanceof Error ? e.message : 'error'}`, 'error');
     }
   };
 
@@ -594,14 +568,15 @@ export default function PengaturanPage() {
               {hasPin ? (
                 <Badge tone="success">PIN bos sudah diatur</Badge>
               ) : (
-                <Badge tone="warning">Belum ada PIN bos — atur di bawah</Badge>
+                <Badge tone="warning">Belum ada PIN bos — ketuk logo 3 kali untuk membuat PIN</Badge>
               )}
             </p>
-            <TextInput label="PIN lama" type="password" inputMode="numeric" value={pinLama} onChange={(e) => setPinLama(e.target.value)} placeholder="4-6 digit" />
-            <TextInput label="PIN baru" type="password" inputMode="numeric" value={pinBaru} onChange={(e) => setPinBaru(e.target.value)} placeholder="4-6 digit angka" />
-            <TextInput label="Konfirmasi PIN baru" type="password" inputMode="numeric" value={pinKonfirm} onChange={(e) => setPinKonfirm(e.target.value)} placeholder="Ulangi PIN baru" />
+            <p className="muted" style={{ fontSize: 13 }}>Ganti PIN bos: isi PIN lama dulu, lalu PIN baru.</p>
+            <TextInput label="PIN lama" type="password" inputMode="numeric" value={pinLama} onChange={(e) => setPinLama(e.target.value)} placeholder="4 sampai 6 angka" />
+            <TextInput label="PIN baru" type="password" inputMode="numeric" value={pinBaru} onChange={(e) => setPinBaru(e.target.value)} placeholder="4 sampai 6 angka" />
+            <TextInput label="Ulangi PIN baru" type="password" inputMode="numeric" value={pinKonfirm} onChange={(e) => setPinKonfirm(e.target.value)} placeholder="Ulangi PIN baru" />
             <div><Btn onClick={changePin}>Ubah PIN Bos</Btn></div>
-            <p className="muted" style={{ fontSize: 13 }}>PIN disimpan sebagai hash SHA-256, bukan teks biasa. PIN dipakai untuk masuk Mode Bos.</p>
+            <p className="muted" style={{ fontSize: 13 }}>PIN disimpan dengan aman, bukan sebagai angka biasa. PIN dipakai untuk masuk Mode Bos.</p>
           </Section>
 
           {/* ---- Penutupan Harian ---- */}
@@ -692,20 +667,6 @@ export default function PengaturanPage() {
           </Section>
         </>
       )}
-
-      {/* ---- PIN bos pertama kali — hanya bila belum ada PIN tersimpan ---- */}
-      {!isBoss && !hasPin ? (
-        <Section title="Atur PIN Bos (Pertama Kali)" icon={<KeyRound size={18} />}>
-          <p className="muted">
-            Belum ada PIN bos di perangkat ini. Atur PIN pertama kali di sini — PIN ini dipakai bos untuk
-            masuk Mode Bos (ketuk logo 3× lalu masukkan PIN). Setelah PIN diatur, hanya bos yang bisa
-            mengubahnya.
-          </p>
-          <TextInput label="PIN baru" type="password" inputMode="numeric" value={pinBaru} onChange={(e) => setPinBaru(e.target.value)} placeholder="4-6 digit angka" />
-          <TextInput label="Konfirmasi PIN baru" type="password" inputMode="numeric" value={pinKonfirm} onChange={(e) => setPinKonfirm(e.target.value)} placeholder="Ulangi PIN baru" />
-          <div><Btn onClick={setPinPertama}>Atur PIN Bos</Btn></div>
-        </Section>
-      ) : null}
 
       {/* ---- Modal restore ---- */}
       <Modal open={restoreFile !== null} onClose={() => setRestoreFile(null)} title="Konfirmasi Restore">

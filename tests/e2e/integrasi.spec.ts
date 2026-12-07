@@ -2,12 +2,13 @@ import { expect, test, type Page } from '@playwright/test';
 
 // Integrasi — DATA REAL (mode demo + PIN default 1234 dihapus 7 Des 2026):
 // record dibuat langsung ke IndexedDB `notatj` (tanpa seed demo), foto
-// scan diunggah dari galeri (file JPG asli), PIN bos diatur lewat UI
-// "Atur PIN Bos (Pertama Kali)" karena TIDAK ADA PIN default.
+// scan diunggah dari galeri (file JPG asli), PIN bos dibuat lewat PinPad
+// "Buat PIN Bos" (ketuk logo 3x) karena TIDAK ADA PIN default dan TIDAK
+// ADA lagi form "Atur PIN Bos (Pertama Kali)" di Pengaturan.
 // (1) Mode real default (fresh): Rp 0, TANPA banner demo, TANPA pesan
 //     "sudah dihapus" yang menyesatkan.
 // (2) Penjualan tunai real (seed IndexedDB) → dashboard bos Rp175.000.
-// (3) Atur PIN Bos pertama kali (staff, instalasi fresh tanpa PIN) → PIN
+// (3) Buat PIN Bos pertama kali via PinPad (staff, instalasi fresh tanpa PIN) → PIN
 //     baru bisa dipakai masuk Mode Bos → Laporan bos tampil data real.
 // (4) Nomor WA Bos di Pengaturan (bos): default 0812-8600-4159, bisa
 //     diubah + tersimpan.
@@ -97,31 +98,25 @@ async function seedPenjualanTunai(page: Page) {
   await seedDb(page, { receipts: [receipt], cashTransactions: [saleTx] });
 }
 
-/** Atur PIN bos pertama kali lewat UI Pengaturan (tidak ada PIN default). */
-async function aturPinPertamaKali(page: Page, pin: string) {
-  await page.goto('/pengaturan');
-  await expect(page.getByRole('heading', { name: 'Pengaturan' })).toBeVisible();
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toBeVisible({ timeout: 15_000 });
-  await page.getByLabel('PIN baru', { exact: true }).fill(pin);
-  await page.getByLabel('Konfirmasi PIN baru', { exact: true }).fill(pin);
-  await page.getByRole('button', { name: 'Atur PIN Bos' }).click();
-  await expect(page.getByText('PIN bos diatur')).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByText('Atur PIN Bos (Pertama Kali)')).toHaveCount(0);
-}
-
-/** Masuk Mode Bos: ketuk 3x judul "Nota TJ" di dashboard → masukkan PIN. */
-async function enterBossMode(page: Page, pin: string): Promise<void> {
+/** Buat PIN bos pertama kali lewat PinPad (profil fresh) → langsung masuk Mode Bos. */
+async function buatPinBosPertamaKali(page: Page, pin: string) {
   await page.goto('/');
   const title = page.getByRole('heading', { name: 'Nota TJ' });
   await expect(title).toBeVisible();
   await title.click();
   await title.click();
   await title.click();
-  await expect(page.getByText('Masukkan PIN untuk melanjutkan')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Buat PIN Bos' })).toBeVisible({ timeout: 15_000 });
   for (const d of pin.split('')) {
     await page.getByRole('button', { name: `Angka ${d}` }).click();
   }
-  await page.getByRole('button', { name: 'Masuk' }).click();
+  await page.getByRole('button', { name: 'Lanjut' }).click();
+  await expect(page.getByText('Ulangi PIN baru')).toBeVisible();
+  for (const d of pin.split('')) {
+    await page.getByRole('button', { name: `Angka ${d}` }).click();
+  }
+  await page.getByRole('button', { name: 'Buat PIN & Masuk' }).click();
+  // Langsung masuk Mode Bos (hero ringkasan uang).
   await expect(page.getByText('Total Uang di Toko')).toBeVisible({ timeout: 10_000 });
 }
 
@@ -153,8 +148,7 @@ test.describe('integrasi — HP 390×844', () => {
     await expect(page.getByText('Penjualan Saya Hari Ini')).toBeVisible({ timeout: 10_000 });
     await seedPenjualanTunai(page);
 
-    await aturPinPertamaKali(page, '5678');
-    await enterBossMode(page, '5678');
+    await buatPinBosPertamaKali(page, '5678');
     // Total toko (hero) = Rp 175.000; Kas Utama juga Rp 175.000.
     // (Jumlah kemunculan 'Rp 175.000' di halaman tidak diasumsikan —
     // dashboard juga menampilkannya di subtotal harian + daftar nota.)
@@ -162,10 +156,9 @@ test.describe('integrasi — HP 390×844', () => {
     await expect(page.getByText('Kas Utama', { exact: true })).toBeVisible();
   });
 
-  test('(3) atur PIN bos pertama kali (staff, fresh) → PIN baru bisa masuk Mode Bos', async ({ page }) => {
+  test('(3) buat PIN bos pertama kali via PinPad (staff, fresh) → PIN baru bisa masuk Mode Bos', async ({ page }) => {
     test.setTimeout(120_000);
-    await aturPinPertamaKali(page, '5678');
-    await enterBossMode(page, '5678');
+    await buatPinBosPertamaKali(page, '5678');
     // Sebagai bos di mode real: Laporan menampilkan saldo real (Rp 0,
     // belum ada transaksi), bukan klaim demo apa pun.
     await page.goto('/laporan');
@@ -175,8 +168,7 @@ test.describe('integrasi — HP 390×844', () => {
 
   test('(4) nomor WA bos di Pengaturan: default tampil, diubah tersimpan', async ({ page }) => {
     test.setTimeout(120_000);
-    await aturPinPertamaKali(page, '5678');
-    await enterBossMode(page, '5678');
+    await buatPinBosPertamaKali(page, '5678');
     await page.goto('/pengaturan');
     await expect(page.getByRole('heading', { name: 'Nomor WA Bos' })).toBeVisible();
     const field = page.getByLabel('Nomor WA bos');

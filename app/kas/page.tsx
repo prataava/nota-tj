@@ -2,7 +2,7 @@
 /**
  * app/kas/page.tsx — Kas Toko (B4).
  * Saldo kas utama / dana kembalian / kas kecil + TOTAL UANG DI TOKO,
- * ringkasan hari ini, dan riwayat pergerakan uang dengan saldo
+ * ringkasan hari ini, dan riwayat uang masuk & keluar dengan saldo
  * sebelum & sesudah (running balance dari transaksi terurut).
  * Saldo dihitung dari ledger (computeBalances) — tidak pernah diedit langsung.
  */
@@ -20,9 +20,9 @@ const TYPE_LABEL: Record<CashTransactionType, string> = {
   opening: 'Saldo awal',
   sale: 'Penjualan',
   expense: 'Pengeluaran',
-  transfer_internal: 'Pindah dana (internal)',
+  transfer_internal: 'Pindah dana antar-kas',
   handover: 'Penyerahan ke bos',
-  handover_cancel: 'Pembatalan penyerahan',
+  handover_cancel: 'Penyerahan dibatalkan',
   cash_in: 'Pemasukan lain',
   cash_out: 'Pengambilan lain',
 };
@@ -162,7 +162,7 @@ export default function KasPage() {
       <div className="stack">
         <header>
           <h1 className="page-title">Kas Toko</h1>
-          <p className="page-sub">Kas utama, dana kembalian, kas kecil, dan riwayat mutasi kas.</p>
+          <p className="page-sub">Lihat semua uang di toko dan setiap uang yang masuk atau keluar.</p>
         </header>
         <GlassCard className="hero-card">
           <p className="row"><ShieldAlert size={20} /> Hanya bos. Staff tidak dapat melihat kas toko.</p>
@@ -180,7 +180,7 @@ export default function KasPage() {
     <div className="stack">
       <header>
         <h1 className="page-title">Kas Toko</h1>
-        <p className="page-sub">Kas utama, dana kembalian, kas kecil, dan riwayat mutasi kas.</p>
+        <p className="page-sub">Lihat semua uang di toko dan setiap uang yang masuk atau keluar.</p>
       </header>
 
       {error ? <p className="toast toast-error">{error}</p> : null}
@@ -257,7 +257,7 @@ export default function KasPage() {
       </section>
 
       <section>
-        <h2 className="section-title">Riwayat Pergerakan Uang</h2>
+        <h2 className="section-title">Riwayat Uang Masuk &amp; Keluar</h2>
         {historyDesc.length === 0 ? (
           <GlassCard>
             <p className="muted">Belum ada pergerakan uang.</p>
@@ -286,7 +286,7 @@ export default function KasPage() {
                         {formatTanggalWaktuWIB(tx.createdAt)} WIB · oleh {tx.createdBy}
                       </p>
                       <p className="muted" style={{ fontSize: 13 }}>
-                        Total toko: {formatIDR(beforeTotal)} → {formatIDR(afterTotal)}
+                        Total uang toko: {formatIDR(beforeTotal)} → {formatIDR(afterTotal)}
                         {tx.account
                           ? ` · ${ACCOUNT_LABEL[tx.account]}: ${formatIDR(before[tx.account])} → ${formatIDR(after[tx.account])}`
                           : ''}

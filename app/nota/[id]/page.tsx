@@ -192,7 +192,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       push(accept ? 'Nota diterima.' : 'Nota dikembalikan untuk diperbaiki.', 'success');
       await load();
     } catch {
-      push('Gagal menyimpan verifikasi.', 'error');
+      push('Gagal menyimpan pemeriksaan.', 'error');
     } finally {
       setBusy(false);
     }
@@ -323,9 +323,9 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       setEditOpen(false);
       push(
         adjSaved > 0
-          ? `Nota berhasil diubah. Total ${formatIDR(receipt.total)} → ${formatIDR(editTotal)} — penyesuaian ledger (${adjSaved} transaksi) sudah dicatat, kas menyesuaikan selisihnya.`
+          ? `Nota berhasil diubah. Total ${formatIDR(receipt.total)} → ${formatIDR(editTotal)} — kas sudah menyesuaikan selisihnya.`
           : totalBerubah || metodeBerubah
-            ? 'Nota berhasil diubah. Total/metode berubah tapi tidak ada kas yang bergerak (transfer/QRIS) — jejak penyesuaian sudah dicatat.'
+            ? 'Nota berhasil diubah. Total/cara bayar berubah tapi tidak ada kas yang bergerak (transfer/QRIS) — perubahan sudah tercatat.'
             : 'Nota berhasil diubah.',
         'success',
       );
@@ -382,7 +382,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       });
       setCancelOpen(false);
       setCancelReason('');
-      push('Nota dibatalkan. Reversal tercatat di ledger; nota tetap tersimpan.', 'success');
+      push('Nota dibatalkan. Kas sudah disesuaikan; nota tetap tersimpan.', 'success');
       await load();
     } catch {
       push('Gagal membatalkan nota.', 'error');
@@ -540,7 +540,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
 
       {/* Tab mobile: Foto Asli | Nota Digital */}
       {photoSrc ? (
-        <div className="verify-tabbar" role="tablist" aria-label="Tampilan verifikasi">
+        <div className="verify-tabbar" role="tablist" aria-label="Tampilan foto dan nota">
           <button
             className={`btn ${tab === 'foto' ? 'btn-primary' : 'btn-ghost'}`}
             style={{ flex: 1 }}
@@ -569,7 +569,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
           <GlassCard className="hero-card">
             <h2 className="section-title" style={{ marginBottom: 10 }}>
               <Camera size={17} style={{ verticalAlign: '-3px', marginRight: 6 }} />
-              Foto Fisik Asli
+              Foto Nota Asli
             </h2>
             {photoSrc ? (
               <div style={{ position: 'relative' }}>
@@ -590,7 +590,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
               </div>
             ) : (
               <p className="muted">
-                Tidak ada foto fisik terlampir — nota ini dibuat manual (bukan dari scan).
+                Tidak ada foto nota terlampir — nota ini dibuat manual, bukan dari foto.
               </p>
             )}
             <p className="muted" style={{ fontSize: 12.5, marginTop: 8 }}>
@@ -697,7 +697,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       {/* Status verifikasi saat ini */}
       <GlassCard className="hero-card">
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-          <span className="field-label">Status verifikasi:</span>
+          <span className="field-label">Pemeriksaan bos:</span>
           <Badge tone={verificationTone(receipt.verificationStatus)}>
             {verificationLabel(receipt.verificationStatus)}
           </Badge>
@@ -710,7 +710,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
         ) : null}
         {receipt.verifiedBy && receipt.verifiedAt ? (
           <p className="muted" style={{ fontSize: 13, marginTop: 4 }}>
-            Diverifikasi oleh {receipt.verifiedBy} · {formatTanggalWaktuWIB(receipt.verifiedAt)} WIB
+            Diperiksa oleh {receipt.verifiedBy} · {formatTanggalWaktuWIB(receipt.verifiedAt)} WIB
           </p>
         ) : null}
         {isBoss && !isBatal ? (
@@ -731,7 +731,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
         {!isBoss && receipt.verificationStatus === 'perlu_perbaikan' ? (
           <p className="muted" style={{ fontSize: 13.5, marginTop: 10 }}>
             Bos meminta perbaikan pada nota ini. Perbaiki lewat tombol Edit di bawah, lalu bos akan
-            memverifikasi ulang.
+            memeriksa ulang.
           </p>
         ) : null}
       </GlassCard>
@@ -750,7 +750,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
             <Printer size={17} /> Cetak
           </Btn>
           <Btn variant="ghost" loading={pdfBusy} onClick={downloadPdf}>
-            <Download size={17} /> Download PDF
+            <Download size={17} /> Unduh PDF
           </Btn>
           <Btn variant="ghost" onClick={shareReceipt}>
             <Share2 size={17} /> Bagikan
@@ -768,7 +768,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
         </div>
         {isBatal ? (
           <p className="muted" style={{ fontSize: 13, marginTop: 10 }}>
-            Nota batal — reversal sudah tercatat di ledger dan nota tetap tersimpan sebagai arsip.
+            Nota batal — kas sudah disesuaikan dan nota tetap tersimpan sebagai arsip.
           </p>
         ) : null}
       </GlassCard>
@@ -792,8 +792,8 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       <Modal open={fixOpen} onClose={() => setFixOpen(false)} title="Minta Perbaiki Nota">
         <div className="stack">
           <p className="muted" style={{ fontSize: 14 }}>
-            Tulis alasan / catatan perbaikan untuk staff. Nota akan berstatus{' '}
-            <strong>Perlu Perbaikan</strong>. Ledger tidak berubah.
+            Tulis alasan untuk staff. Nota akan berstatus{' '}
+            <strong>Perlu Perbaikan</strong>. Uang di kas tidak berubah.
           </p>
           <label className="field">
             <span className="field-label">Alasan / catatan *</span>
@@ -813,7 +813,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
               disabled={!fixNote.trim()}
               onClick={() => handleVerify(false)}
             >
-              Kirim Perbaikan
+              Kirim ke Staff
             </Btn>
           </div>
         </div>
@@ -823,10 +823,9 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
       <Modal open={editOpen} onClose={() => setEditOpen(false)} title={`Edit Nota ${receipt.nomor}`}>
         <div className="stack">
           <p className="muted" style={{ fontSize: 13.5 }}>
-            Perubahan dicatat di audit log (nilai lama → baru). Bila total atau metode
-            pembayaran berubah, penyesuaian ledger dibuat otomatis: kas menyesuaikan
-            selisih (tunai), atau dicatat sebagai jejak tanpa menggerakkan kas
-            (transfer/QRIS).
+            Perubahan lama dan baru tercatat. Bila total atau cara bayar berubah,
+            kas menyesuaikan selisihnya secara otomatis (tunai), atau hanya dicatat
+            tanpa menggerakkan kas (transfer/QRIS).
           </p>
           <TextInput
             label="Pelanggan"
@@ -889,7 +888,7 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
           </Btn>
           <MoneyInput label="Biaya tambahan / ongkir" value={editOngkir} onChange={(n) => setEditOngkir(Math.max(0, Math.trunc(n)))} />
           <label className="field">
-            <span className="field-label">Metode pembayaran</span>
+            <span className="field-label">Cara bayar</span>
             <select className="input" value={editMetode} onChange={(e) => setEditMetode(e.target.value as PaymentMethod)}>
               <option value="tunai">Tunai</option>
               <option value="transfer">Transfer</option>
@@ -926,9 +925,9 @@ export default function NotaDetailPage({ params }: { params: Promise<{ id: strin
           <p style={{ fontSize: 14 }}>
             Nota <strong>{receipt.nomor}</strong> ({formatIDR(receipt.total)}) akan dibatalkan.
             {receipt.metode === 'tunai'
-              ? ' Kas utama akan berkurang sebesar total (reversal).'
+              ? ' Kas utama akan berkurang sebesar total.'
               : ' Tidak ada kas fisik yang bergerak (transfer/QRIS).'}{' '}
-            Nota <strong>tidak dihapus</strong> — tetap tersimpan sebagai arsip beserta reversal-nya.
+            Nota <strong>tidak dihapus</strong> — tetap tersimpan sebagai arsip.
           </p>
           <label className="field">
             <span className="field-label">Alasan pembatalan *</span>
